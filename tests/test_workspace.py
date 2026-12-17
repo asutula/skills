@@ -14,8 +14,9 @@ from workspace import changed, check_plan, commit, git, prepare
 
 class WorkspaceTest(unittest.TestCase):
     def setUp(self):
-        config = patch.dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
-                            GIT_CONFIG_COUNT="0")
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        config = patch.dict(os.environ, env, clear=True, GIT_CONFIG_NOSYSTEM="1",
+                            GIT_CONFIG_GLOBAL=os.devnull)
         config.start()
         self.addCleanup(config.stop)
         temp = tempfile.TemporaryDirectory()
@@ -34,6 +35,43 @@ class WorkspaceTest(unittest.TestCase):
         git(self.root, "commit", "-m", "start")
         self.head = git(self.root, "rev-parse", "HEAD")
         self.target = self.root.parent / "worker"
+
+    def staged_index(self):
+        (self.root / "code").write_text("staged by operator")
+        git(self.root, "add", "code")
+        index = self.root / ".git/index"
+        return index, index.read_bytes()
+
+    def test_fixture_preserves_caller_index(self):
+        index, original = self.staged_index()
+        with patch.dict(os.environ, GIT_INDEX_FILE=str(index)):
+            fixture = WorkspaceTest()
+            try:
+                fixture.setUp()
+                self.assertEqual(index.read_bytes(), original)
+                self.assertNotIn("GIT_INDEX_FILE", os.environ)
+            finally:
+                fixture.doCleanups()
+            self.assertEqual(os.environ["GIT_INDEX_FILE"], str(index))
+
+    def test_REX_01_inherited_index(self):
+        index, original = self.staged_index()
+        with patch.dict(os.environ, GIT_INDEX_FILE=str(index)):
+            prepare(self.root, self.target, "feature", self.head, set())
+            self.assertFalse(changed(self.target))
+            (self.target / "code").write_text("worker edit")
+            commit(self.target, "feature", self.head, ["code"], "change")
+        self.assertEqual(index.read_bytes(), original)
+        self.assertEqual(git(self.target, "show", "HEAD:code"), "worker edit")
+        self.assertFalse(changed(self.target))
+
+    def test_REX_01_inherited_repository_paths(self):
+        prepare(self.root, self.target, "feature", self.head, set())
+        with patch.dict(os.environ, GIT_DIR=str(self.root / ".git"), GIT_WORK_TREE=str(self.root),
+                        GIT_COMMON_DIR=str(self.root / ".git"), GIT_OBJECT_DIRECTORY=str(self.root)):
+            self.assertEqual(git(self.target, "rev-parse", "--show-toplevel"), str(self.target))
+            self.assertEqual(git(self.target, "branch", "--show-current"), "feature")
+            self.assertEqual(git(self.target, "rev-parse", "HEAD^{commit}"), self.head)
 
     def test_REX_01_committed(self):
         prepare(self.root, self.target, "feature", self.head, changed(self.root, self.plan))

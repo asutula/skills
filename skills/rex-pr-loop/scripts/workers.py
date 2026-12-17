@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import sys
 
-from workspace import command
+from workspace import command, worktree_env
 
 
 REVIEWERS = {
@@ -115,6 +115,7 @@ if __name__ == "__main__":
         sys.exit("Rex started in the wrong directory")
     with (folder / "prompt").open() as prompt:
         os.dup2(prompt.fileno(), 0)
-    os.execv(sys.argv[2], [sys.argv[2], "exec", "--ephemeral", "--sandbox", sys.argv[3],
-                          "--output-schema", str(folder / "schema.json"),
-                          "--output-last-message", str(folder / "result.json"), "-"])
+    args = [sys.argv[2], "exec", "--ephemeral", "--sandbox", sys.argv[3],
+            "--output-schema", str(folder / "schema.json"),
+            "--output-last-message", str(folder / "result.json"), "-"]
+    os.execve(sys.argv[2], args, worktree_env())

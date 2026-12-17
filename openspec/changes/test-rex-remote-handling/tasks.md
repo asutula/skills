@@ -21,3 +21,5 @@ should cover both the skill and this additional coverage.
 - [x] 7. Reproduce a stale PR read after a revision push. Retry only reads of the previously verified head for a bounded interval. Verify offline that writes occur once and persistent or unexpected mismatches stop the run with diagnostics (REX-03, REX-06).
 - [x] 8. Reproduce a remote advance hidden by a stale PR response during sign-off. Verify the exact branch at the validated push URL before handoff and stop on a mismatch, missing branch or read failure (REX-05, REX-06).
 - [x] 9. Isolate workspace tests from system and global Git settings. Verify the HTTPS control with inherited URL rewrites and rerun repository checks.
+- [x] 10. Reproduce inherited Git overrides during fixture setup. Clear them before initialization and verify the caller's index stays byte-for-byte unchanged.
+- [x] 11. Protect the operator's checkout from inherited Git overrides during the Rex run (REX-01). Verify worktree and index isolation offline and rerun repository checks.

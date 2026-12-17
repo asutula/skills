@@ -1,6 +1,7 @@
 """Prepare a local OpenSpec change without staging the operator's edits."""
 
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -8,8 +9,22 @@ import subprocess
 import sys
 
 
+# Git hooks export repository paths that take precedence over the child's cwd.
+# Keep transport, authentication and URL configuration for origin validation.
+REPOSITORY_ENV = {
+    "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_QUARANTINE_PATH", "GIT_PREFIX", "GIT_NAMESPACE", "GIT_SHALLOW_FILE",
+    "GIT_GRAFT_FILE", "GIT_REPLACE_REF_BASE", "GIT_CONFIG",
+}
+
+
+def worktree_env():
+    return {key: value for key, value in os.environ.items() if key not in REPOSITORY_ENV}
+
+
 def command(root, *args, data=None, timeout=120):
-    result = subprocess.run(args, cwd=root, input=data, stdout=subprocess.PIPE,
+    result = subprocess.run(args, cwd=root, env=worktree_env(), input=data, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, timeout=timeout)
     if result.returncode:
         message = (result.stderr or result.stdout).decode(errors="replace").strip()
