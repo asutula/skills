@@ -1,0 +1,5 @@
+presets:
+  - path: .
+    use: [behavioral, maintenance, research]
+
+# Add project context, artifact rules, operations and distinct lifecycle actions here.

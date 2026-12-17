@@ -1,0 +1,33 @@
+name: research
+version: 1
+description: Track a standalone investigation and preserve its findings in OKF.
+artifacts:
+  - id: tasks
+    generates: tasks.md
+    description: Research question, stopping criterion, checklist and knowledge references
+    template: tasks.md
+    requires: []
+    instruction: |
+      Frame one answerable question and explain what decision it informs.
+      Set a stopping criterion, including when to report insufficient evidence.
+      Replace the sample investigation task with concrete checks that another
+      contributor can resume. Leave the knowledge references empty until apply.
+apply:
+  requires: [tasks]
+  tracks: tasks.md
+  instruction: |
+    Search the project's knowledge bundle before collecting new evidence.
+    Work through the checklist, marking tasks as you finish. Keep any notes
+    needed to resume beside the relevant task.
+
+    An inconclusive result can be useful when it records what was ruled out
+    or what evidence is missing. Cite evidence and scope in OKF.
+
+    Use the outcome format in the template. Check each concept with okf show <id> knowledge --raw.
+    If existing knowledge answers the question, reference it directly.
+    If nothing merits retention, give a brief reason instead of creating an
+    empty entry. Check references and validate any changed bundle before
+    marking the final task complete.
+
+    Route implementation or contract changes to separate work. A research
+    conclusion alone does not authorize either.

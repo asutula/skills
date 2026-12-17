@@ -1,0 +1,57 @@
+name: spec-driven
+version: 1
+description: Plan a change to caller behavior with a proposal, spec deltas and verified tasks.
+artifacts:
+  - id: proposal
+    generates: proposal.md
+    description: Motivation, affected capabilities and compatibility
+    template: proposal.md
+    requires: []
+    instruction: |
+      Run openspec list --specs and read relevant contracts with openspec show <id> --type spec.
+      Keep small proposals to a few sentences. List each new or modified capability
+      by path. Reuse existing paths and use kebab-case for new path segments.
+      For work that preserves behavior, use the maintenance workflow.
+
+  - id: specs
+    generates: specs/**/*.md
+    description: Observable requirements and scenarios for each affected capability
+    template: spec.md
+    requires: [proposal]
+    instruction: |
+      Write specs/<capability-path>/spec.md for each proposed capability.
+      Preserve the full path, including nested directories. For a new capability,
+      start with ## Purpose and explain its use in at least 50 characters.
+      Omit that section for existing capabilities.
+
+      Use the applicable sections only. Each requirement needs SHALL or MUST
+      and at least one #### Scenario with WHEN and THEN. Keep the requirement
+      description within 500 characters.
+      - ## ADDED Requirements introduces independent promises.
+      - ## MODIFIED Requirements replaces the entire requirement. Copy the
+        published block first and preserve all scenarios that still apply.
+      - ## REMOVED Requirements names the old requirement, reason and migration.
+      - ## RENAMED Requirements uses FROM and TO for a name change only.
+
+  - id: tasks
+    generates: tasks.md
+    description: Implementation steps and verification for the proposed scenarios
+    template: tasks.md
+    requires: [proposal, specs]
+    instruction: |
+      Go straight to the checklist for straightforward work.
+      Read any existing design.md and resolve open choices before planning tasks.
+      If a migration, cross-service change or other consequential trade-off
+      needs explanation, write design.md beside tasks.md and link it from
+      the checklist. Capture only the reasoning, risks and rollout choices
+      specific to this change. Link durable decisions in OKF.
+      Order tasks by dependency. Give each checkbox an observable completion
+      condition. Keep post-archive follow-up outside the tracked checklist.
+
+apply:
+  requires: [tasks]
+  tracks: tasks.md
+  instruction: |
+    Read the proposal, spec deltas, checklist and any design.md in the change.
+    Work through the pending tasks. Mark each complete after its check passes.
+    Leave blocked tasks open with the reason and next step.

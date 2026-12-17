@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "okf": {
+      "type": "stdio",
+      "command": "okf",
+      "args": ["mcp", "knowledge"]
+    }
+  }
+}

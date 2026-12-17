@@ -1,0 +1,29 @@
+name: maintenance
+version: 1
+description: Track planned work that preserves or restores an existing contract.
+artifacts:
+  - id: tasks
+    generates: tasks.md
+    description: Objective, affected contracts, work and regression checks
+    template: tasks.md
+    requires: []
+    instruction: |
+      Identify what must stay true. Reference affected specifications or
+      structural definitions by path or ID. For tooling and documentation,
+      identify the workflow to check.
+
+      Tailor the checklist to the change. Name the baseline, concrete work
+      steps and observable checks. For a defect, identify the existing
+      requirement and reproduce the failure before fixing it.
+apply:
+  requires: [tasks]
+  tracks: tasks.md
+  instruction: |
+    Check the baseline before editing. If the work requires a new or
+    revised contract, pause the affected tasks. Move that scope to a
+    spec-driven change and reference it here instead of tracking it twice.
+
+    Compare results with the baseline and the existing contract. Reference
+    regression evidence where available. Leave blocked or failed checks
+    open and explain why. Review affected knowledge and generated references
+    for drift, updating only what changed.

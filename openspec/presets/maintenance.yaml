@@ -1,0 +1,65 @@
+schema: maintenance
+context: 'Follow AGENTS.md and .starter/agent-instructions.md. Check the active workflow before resuming
+  work.
+
+  Search OKF before planning. Cite durable concepts by ID so references survive archive.
+
+  '
+rules:
+  tasks:
+  - For spec-driven changes only, name scenario IDs and verification methods in the relevant tasks. Include
+    regression checks and a final review of evidence, code, contracts and knowledge.
+operations:
+  apply:
+    guidance:
+    - For spec-driven changes, follow openspec/acceptance.md. Link behavioral tests to scenario IDs. Record
+      observed results and check acceptance.
+    - Before completing the checklist, reconcile decisions, discoveries and invalidated assumptions using
+      knowledge/shared/maintain-knowledge.md. Leave the bundle unchanged when nothing qualifies.
+lifecycle:
+  actions:
+    review-contract:
+      title: Check the proposed behavior
+      instructions: 'Run python3 openspec/workflow.py check <change> first. Stop on failure.
+
+        For spec-driven changes only, run python3 openspec/acceptance.py scope <change>
+
+        from the repository root. Resolve errors before implementation. Review retired
+
+        scenarios for accidental omissions and ensure each listed ID has a planned check.
+
+        '
+    check-acceptance:
+      title: Check evidence before syncing or archiving
+      instructions: 'Run python3 openspec/workflow.py check <change> first. Stop on failure.
+
+        For spec-driven changes only, run python3 openspec/acceptance.py check <change> --archive
+
+        before syncing. Stop on failure. Confirm the evidence covers the implementation
+
+        being accepted and any exceptions have explicit authorization. Report exceptions
+
+        separately. Preserve acceptance.jsonl with the change.
+
+        '
+    check-knowledge:
+      title: Check knowledge and references
+      instructions: 'For all schemas, confirm that durable knowledge is accessible outside
+
+        the change. Resolve cited OKF IDs with okf show <id> knowledge --raw.
+
+        If the bundle changed, run python3 scripts/check_knowledge.py and
+
+        resolve failures before archiving.
+
+        '
+  triggers:
+  - 'on': change.apply.before
+    action: review-contract
+    mode: auto
+  - 'on': change.archive.before
+    action: check-acceptance
+    mode: auto
+  - 'on': change.archive.before
+    action: check-knowledge
+    mode: auto

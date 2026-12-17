@@ -1,0 +1,4 @@
+[mcp_servers.okf]
+command = "okf"
+args = ["mcp", "knowledge"]
+enabled_tools = ["okf_search", "okf_show", "okf_changes", "okf_validate"]
