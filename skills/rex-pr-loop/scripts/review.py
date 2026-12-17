@@ -48,15 +48,27 @@ class GitHub:
             data = json.dumps(payload).encode()
         return json.loads(command(self.root, *args, data=data, timeout=timeout))
 
-    def push(self, branch, head, expected):
+    def check_origin(self):
         if origin(self.root) != (self.remote, self.repo):
             raise ValueError("Origin changed during publication")
+
+    def push(self, branch, head, expected):
+        self.check_origin()
         ref = f"refs/heads/{branch}"
         result = git(self.root, "push", "--porcelain", "--no-follow-tags",
                      f"--force-with-lease={ref}:{expected}", "origin", f"{head}:{ref}")
         # Git reports an up-to-date ref as success even if the lease did not match.
         if any(line.startswith("=\t") for line in result.splitlines()):
             raise RuntimeError(f"Remote {branch} was already at {head}. Inspect before retrying.")
+
+    def verify_remote_head(self, branch, head):
+        # The PR can still show the reviewed commit after the branch has moved.
+        self.check_origin()
+        ref = f"refs/heads/{branch}"
+        observed = git(self.root, "ls-remote", "--refs", self.remote, ref)
+        if observed != f"{head}\t{ref}":
+            raise RuntimeError(f"Remote head mismatch at {self.url}. Expected {ref} at {head}. "
+                               f"Observed {observed or 'missing branch'}.")
 
     def open(self, branch, message):
         pr = self.api("/pulls", head=branch, base=self.base,
@@ -141,6 +153,7 @@ def run_loop(root, change, branch, head, github, rounds):
             links = [comment["link"] for comment in posted]
             if len(set(links)) != len(REVIEWERS):
                 raise ValueError("Expected two distinct sign-offs")
+            github.verify_remote_head(branch, head)
             print(json.dumps(dict(ready_for_human_review=github.url, commit=head,
                                   sign_offs=links), indent=2), flush=True)
             return

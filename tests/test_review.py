@@ -20,11 +20,17 @@ class FakeHub(GitHub):
         self.base = "main"
         self.base_sha = "base"
         self.pushes = []
+        self.remote_head = None
         self.comments = []
         self.revision_reads = []
         self.failure = None
 
     def git(self, root, command, *args):
+        if command == "ls-remote":
+            assert args == ("--refs", self.remote, "refs/heads/branch")
+            if self.failure == "read":
+                raise RuntimeError("git ls-remote failed")
+            return f"{self.remote_head}\trefs/heads/branch" if self.remote_head else ""
         assert command == "push" and "--porcelain" in args and args[-2] == "origin"
         head, ref = args[-1].split(":")
         assert ref == "refs/heads/branch"
@@ -37,6 +43,7 @@ class FakeHub(GitHub):
         if leases and leases != [f"--force-with-lease={ref}:{old}"]:
             raise RuntimeError("stale lease")
         self.pushes.append(head)
+        self.remote_head = head
         return f"To origin\n{' ' if old else '*'}\t{head}:{ref}\tupdated\nDone"
 
     def pull(self, sha, *, state="open", branch="branch", repo="owner/project",
@@ -64,6 +71,9 @@ class FakeHub(GitHub):
             return self.comments[-1]
         if path.startswith("/issues/comments/"):
             entry = self.comments[int(path.split("/")[-1]) - 1]
+            if entry["id"] == 5 and self.failure in ("advance", "deleted"):
+                # Git moves during sign-off, but the PR still reports the last push.
+                self.remote_head = "other" if self.failure == "advance" else None
             if self.failure == "edited" and len(self.comments) == 5:
                 return dict(entry, body="approve")
             return entry
@@ -219,6 +229,28 @@ class LoopTest(unittest.TestCase):
             self.execute()
         self.assertNotIn("ready_for_human_review", self.output.getvalue())
 
+    def test_REX_06_remote_advances_while_pr_is_stale(self):
+        self.hub.failure = "advance"
+        with self.assertRaises(RuntimeError) as error:
+            self.execute()
+        for detail in (self.hub.url, "refs/heads/branch", "start++", "other"):
+            self.assertIn(detail, str(error.exception))
+        self.assertEqual(self.hub.pushes, ["start+", "start++"])
+        self.assertEqual(len(self.hub.comments), 5)
+        self.assertNotIn("ready_for_human_review", self.output.getvalue())
+
+    def test_REX_06_remote_branch_deleted(self):
+        self.hub.failure = "deleted"
+        with self.assertRaisesRegex(RuntimeError, "missing"):
+            self.execute()
+        self.assertNotIn("ready_for_human_review", self.output.getvalue())
+
+    def test_REX_06_remote_read_failed(self):
+        self.hub.failure = "read"
+        with self.assertRaisesRegex(RuntimeError, "git ls-remote failed"):
+            self.execute()
+        self.assertNotIn("ready_for_human_review", self.output.getvalue())
+
     def test_REX_06_branch_already_exists(self):
         self.hub.failure = "collision"
         with self.assertRaisesRegex(RuntimeError, "stale lease"):
@@ -263,10 +295,13 @@ class LoopTest(unittest.TestCase):
             self.execute()
         self.assertEqual(len(self.log), 2)
 
-    def test_REX_07_origin_changed_before_push(self):
+    def test_REX_07_origin_changed_before_push_or_handoff(self):
         with patch("review.origin", return_value=("https://github.com/owner/other", "owner/other")), \
-                patch("review.git") as git, self.assertRaisesRegex(ValueError, "Origin changed"):
-            self.hub.push("branch", "start+", "")
+                patch("review.git") as git:
+            with self.assertRaisesRegex(ValueError, "Origin changed"):
+                self.hub.push("branch", "start+", "")
+            with self.assertRaisesRegex(ValueError, "Origin changed"):
+                self.hub.verify_remote_head("branch", "start+")
         git.assert_not_called()
 
     def test_REX_07_failure(self):

@@ -19,3 +19,5 @@ should cover both the skill and this additional coverage.
 - [x] 5. Reproduce and prevent a second Git URL rewrite during publication. Verify the base fetch preserves the operator's `FETCH_HEAD` (REX-01).
 - [x] 6. Reproduce an initial branch collision and a rewind after verification. Require both to interrupt publication without a handoff (REX-06). Rerun repository checks.
 - [x] 7. Reproduce a stale PR read after a revision push. Retry only reads of the previously verified head for a bounded interval. Verify offline that writes occur once and persistent or unexpected mismatches stop the run with diagnostics (REX-03, REX-06).
+- [x] 8. Reproduce a remote advance hidden by a stale PR response during sign-off. Verify the exact branch at the validated push URL before handoff and stop on a mismatch, missing branch or read failure (REX-05, REX-06).
+- [x] 9. Isolate workspace tests from system and global Git settings. Verify the HTTPS control with inherited URL rewrites and rerun repository checks.

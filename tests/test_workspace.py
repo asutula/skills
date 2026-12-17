@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +14,10 @@ from workspace import changed, check_plan, commit, git, prepare
 
 class WorkspaceTest(unittest.TestCase):
     def setUp(self):
+        config = patch.dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                            GIT_CONFIG_COUNT="0")
+        config.start()
+        self.addCleanup(config.stop)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve() / "source"
