@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/rex-pr-loop/scripts"))
 from review import GitHub, run_loop
@@ -21,6 +21,7 @@ class FakeHub(GitHub):
         self.base_sha = "base"
         self.pushes = []
         self.comments = []
+        self.revision_reads = []
         self.failure = None
 
     def git(self, root, command, *args):
@@ -38,18 +39,24 @@ class FakeHub(GitHub):
         self.pushes.append(head)
         return f"To origin\n{' ' if old else '*'}\t{head}:{ref}\tupdated\nDone"
 
-    def api(self, path, **payload):
+    def pull(self, sha, *, state="open", branch="branch", repo="owner/project",
+             base="main", base_sha="base"):
+        return dict(state=state, head=dict(sha=sha, ref=branch, repo=dict(full_name=repo)),
+                    base=dict(ref=base, sha=base_sha))
+
+    def api(self, path, *, timeout=120, **payload):
         if path == "/pulls":
             if self.failure == "publish":
                 raise RuntimeError("publication failed")
             assert payload["head"] == "branch" and payload["title"] == "Implement"
             return dict(number=9, html_url="https://github.com/owner/project/pull/9")
         if path == "/pulls/9":
+            assert not payload
+            if len(self.pushes) == 2 and self.revision_reads:
+                return self.revision_reads.pop(0)
             stale = len(self.comments) == 5 and self.failure == "stale"
-            return dict(state="closed" if self.failure == "closed" else "open",
-                        head=dict(sha="other" if stale else self.pushes[-1],
-                                  ref="branch", repo=dict(full_name=self.repo)),
-                        base=dict(ref=self.base, sha=self.base_sha))
+            return self.pull("other" if stale else self.pushes[-1],
+                             state="closed" if self.failure == "closed" else "open")
         if path == "/issues/9/comments":
             number = len(self.comments) + 1
             self.comments.append(dict(id=number, body=payload["body"], issue_url="api/issues/9",
@@ -142,6 +149,62 @@ class LoopTest(unittest.TestCase):
         summary = json.loads(output[output.index("{"):])
         self.assertEqual(summary, dict(ready_for_human_review=self.hub.url, commit="start++",
                                        sign_offs=[c["html_url"] for c in self.hub.comments[-2:]]))
+
+    def test_REX_03_wait_for_revision_before_reply(self):
+        self.hub.revision_reads = [self.hub.pull("start+"), self.hub.pull("start+")]
+        with patch("time.sleep") as sleep:
+            self.execute()
+        self.assertEqual(sleep.call_args_list, [call(1), call(1)])
+        self.assertEqual(self.hub.pushes, ["start+", "start++"])
+        self.assertEqual(len(self.hub.comments), 5)
+        self.assertIn("Commit `start++`", self.hub.comments[2]["body"])
+        self.assertIn("ready_for_human_review", self.output.getvalue())
+
+    def test_REX_06_persistent_previous_head(self):
+        self.hub.revision_reads = [self.hub.pull("start+")] * 4
+        with patch("time.sleep") as sleep, self.assertRaises(RuntimeError) as error:
+            self.execute()
+        self.assertEqual(sleep.call_count, 3)
+        for detail in (self.hub.url, "branch@start++", "branch@start+ into", "read 4"):
+            self.assertIn(detail, str(error.exception))
+        self.assertEqual(self.hub.pushes, ["start+", "start++"])
+        self.assertEqual(len(self.hub.comments), 2)
+        self.assertNotIn("ready_for_human_review", self.output.getvalue())
+
+    def test_REX_06_stop_on_unexpected_change_during_retry(self):
+        with redirect_stdout(self.output):
+            self.hub.open("branch", dict(title="Implement", body="Evidence"))
+        changes = dict(sha="other", state="closed", branch="other", repo="owner/fork",
+                       base="release", base_sha="new")
+        for field, value in changes.items():
+            with self.subTest(field=field), redirect_stdout(self.output):
+                changed = self.hub.pull(**{"sha": "start+", field: value})
+                reads = [self.hub.pull("start+"), changed, self.hub.pull("start++")]
+                with patch.object(self.hub, "api", side_effect=reads) as api, \
+                        patch("time.sleep") as sleep, self.assertRaises(RuntimeError) as error:
+                    self.hub.verify("branch", "start++", previous="start+")
+                self.assertEqual(api.call_args_list, [call("/pulls/9"), call("/pulls/9", timeout=3)])
+                sleep.assert_called_once()
+                self.assertIn(value, str(error.exception))
+
+    def test_REX_06_retry_is_a_get_and_stops_on_timeout(self):
+        self.hub.number = 9
+        self.hub.url = "https://github.com/owner/project/pull/9"
+        reads = [json.dumps(self.hub.pull("start+")), subprocess.TimeoutExpired("gh", 3)]
+        with patch.object(FakeHub, "api", GitHub.api), patch("review.command", side_effect=reads) as gh, \
+                patch("time.sleep"), redirect_stdout(self.output), self.assertRaises(subprocess.TimeoutExpired):
+            self.hub.verify("branch", "start++", previous="start+")
+        get = (self.root, "gh", "api", "--hostname", "github.com", "repos/owner/project/pulls/9")
+        self.assertEqual(gh.call_args_list, [call(*get, data=None, timeout=120),
+                                             call(*get, data=None, timeout=3)])
+
+    def test_REX_06_previous_head_after_reply_is_a_rewind(self):
+        self.hub.revision_reads = [self.hub.pull("start++"), self.hub.pull("start+")]
+        with patch("time.sleep") as sleep, self.assertRaises(RuntimeError):
+            self.execute()
+        sleep.assert_not_called()
+        self.assertEqual(len(self.hub.comments), 3)
+        self.assertNotIn("ready_for_human_review", self.output.getvalue())
 
     def test_REX_04_disagree(self):
         self.fix = False

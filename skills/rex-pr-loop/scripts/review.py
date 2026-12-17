@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 from uuid import uuid4
 
 from workers import REVIEWERS, Workers
@@ -39,13 +40,13 @@ class GitHub:
             git(root, "update-ref", "-d", ref)
         print(f"Publishing to {self.repo} against {self.base} ({self.base_sha})", flush=True)
 
-    def api(self, path, **payload):
+    def api(self, path, *, timeout=120, **payload):
         args = ["gh", "api", "--hostname", "github.com", f"repos/{self.repo}{path}"]
         data = None
         if payload:
             args.extend(["--method", "POST", "--input", "-"])
             data = json.dumps(payload).encode()
-        return json.loads(command(self.root, *args, data=data))
+        return json.loads(command(self.root, *args, data=data, timeout=timeout))
 
     def push(self, branch, head, expected):
         if origin(self.root) != (self.remote, self.repo):
@@ -64,12 +65,32 @@ class GitHub:
         self.url = pr["html_url"]
         print(f"PR {self.url}", flush=True)
 
-    def verify(self, branch, head):
-        pr = self.api(f"/pulls/{self.number}")
-        if (pr["state"] != "open" or pr["head"]["sha"] != head or pr["head"]["ref"] != branch
-                or pr["head"]["repo"]["full_name"].lower() != self.repo.lower()
-                or pr["base"]["ref"] != self.base or pr["base"]["sha"] != self.base_sha):
-            raise RuntimeError(f"PR state, head or base changed. Inspect {self.url}")
+    def verify(self, branch, head, *, previous=None):
+        path = f"/pulls/{self.number}"
+        pr = self.api(path)
+        reads = 1
+        while True:
+            source, base = pr["head"], pr["base"]
+            repo = (source["repo"] or {}).get("full_name", "")
+            if (pr["state"] != "open" or repo.lower() != self.repo.lower()
+                    or source["ref"] != branch or base["ref"] != self.base
+                    or base["sha"] != self.base_sha):
+                break
+            if source["sha"] == head:
+                return
+            # Only the first verification after a revision push may see the old head.
+            if previous is None or source["sha"] != previous or reads >= 4:
+                break
+            print(f"{self.url} still reports {previous}, waiting for {head}", flush=True)
+            time.sleep(1)
+            pr = self.api(path, timeout=3)
+            reads += 1
+
+        raise RuntimeError(
+            f"PR state, head or base mismatch at {self.url} on read {reads}. "
+            f"Expected open {self.repo}:{branch}@{head} into {self.base}@{self.base_sha}. "
+            f"Observed {pr['state']} {repo}:{source['ref']}@{source['sha']} "
+            f"into {base['ref']}@{base['sha']}.")
 
     def post(self, role, number, head, message):
         decision = {"approve": "APPROVE", "request_changes": "REQUEST CHANGES",
@@ -125,6 +146,7 @@ def run_loop(root, change, branch, head, github, rounds):
             return
         if number == rounds:
             raise RuntimeError(f"Review limit reached on {github.url}")
-        head, reply = code(number, head)
-        github.verify(branch, head)
+        previous = head
+        head, reply = code(number, previous)
+        github.verify(branch, head, previous=previous if head != previous else None)
         discussion.append(github.confirm(github.post("Coder", number, head, reply)))
