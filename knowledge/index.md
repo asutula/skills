@@ -13,4 +13,5 @@ procedure or decision needs to survive this change.
 
 ## Subjects
 
+- [Rex](rex/index.md)
 - [Shared engineering guidance](shared/index.md)

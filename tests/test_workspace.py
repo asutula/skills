@@ -1,0 +1,168 @@
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/rex-pr-loop/scripts"))
+import run
+from review import GitHub, origin
+from workspace import changed, check_plan, commit, git, prepare
+
+
+class WorkspaceTest(unittest.TestCase):
+    def setUp(self):
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        config = patch.dict(os.environ, env, clear=True, GIT_CONFIG_NOSYSTEM="1",
+                            GIT_CONFIG_GLOBAL=os.devnull)
+        config.start()
+        self.addCleanup(config.stop)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve() / "source"
+        self.root.mkdir()
+        self.plan = Path("openspec/changes/example")
+        (self.root / self.plan).mkdir(parents=True)
+        git(self.root, "init", "-b", "main")
+        git(self.root, "config", "user.email", "test@example.invalid")
+        git(self.root, "config", "user.name", "Test")
+        git(self.root, "config", "commit.gpgsign", "false")
+        (self.root / "code").write_text("original")
+        (self.root / self.plan / "tasks.md").write_text("plan")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-m", "start")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        self.target = self.root.parent / "worker"
+
+    def staged_index(self):
+        (self.root / "code").write_text("staged by operator")
+        git(self.root, "add", "code")
+        index = self.root / ".git/index"
+        return index, index.read_bytes()
+
+    def test_fixture_preserves_caller_index(self):
+        index, original = self.staged_index()
+        with patch.dict(os.environ, GIT_INDEX_FILE=str(index)):
+            fixture = WorkspaceTest()
+            try:
+                fixture.setUp()
+                self.assertEqual(index.read_bytes(), original)
+                self.assertNotIn("GIT_INDEX_FILE", os.environ)
+            finally:
+                fixture.doCleanups()
+            self.assertEqual(os.environ["GIT_INDEX_FILE"], str(index))
+
+    def test_REX_01_inherited_index(self):
+        index, original = self.staged_index()
+        with patch.dict(os.environ, GIT_INDEX_FILE=str(index)):
+            prepare(self.root, self.target, "feature", self.head, set())
+            self.assertFalse(changed(self.target))
+            (self.target / "code").write_text("worker edit")
+            commit(self.target, "feature", self.head, ["code"], "change")
+        self.assertEqual(index.read_bytes(), original)
+        self.assertEqual(git(self.target, "show", "HEAD:code"), "worker edit")
+        self.assertFalse(changed(self.target))
+
+    def test_REX_01_inherited_repository_paths(self):
+        prepare(self.root, self.target, "feature", self.head, set())
+        with patch.dict(os.environ, GIT_DIR=str(self.root / ".git"), GIT_WORK_TREE=str(self.root),
+                        GIT_COMMON_DIR=str(self.root / ".git"), GIT_OBJECT_DIRECTORY=str(self.root)):
+            self.assertEqual(git(self.target, "rev-parse", "--show-toplevel"), str(self.target))
+            self.assertEqual(git(self.target, "branch", "--show-current"), "feature")
+            self.assertEqual(git(self.target, "rev-parse", "HEAD^{commit}"), self.head)
+
+    def test_REX_01_committed(self):
+        prepare(self.root, self.target, "feature", self.head, changed(self.root, self.plan))
+        self.assertEqual((self.target / self.plan / "tasks.md").read_text(), "plan")
+        self.assertFalse(changed(self.target))
+
+    def test_REX_01_fetch_preserves_operator_state(self):
+        fetch_head = self.root / ".git/FETCH_HEAD"
+        original = b"previous fetch result\n"
+        fetch_head.write_bytes(original)
+        metadata = dict(full_name="owner/project", permissions={"push": True})
+        with patch("review.origin", return_value=(str(self.root), "owner/project")), \
+                patch.object(GitHub, "api", return_value=metadata), patch("builtins.print"):
+            hub = GitHub(self.root, "main")
+        self.assertEqual(hub.base_sha, self.head)
+        self.assertEqual(fetch_head.read_bytes(), original)
+        self.assertEqual(git(self.root, "for-each-ref", "--format=%(refname)"), "refs/heads/main")
+
+    def test_REX_01_local(self):
+        (self.root / "code").write_text("private edit")
+        (self.root / self.plan / "tasks.md").write_text("updated")
+        git(self.root, "add", ".")
+        (self.root / self.plan / "new file").write_text("extra")
+        (self.root / "unrelated").write_text("private")
+        status = git(self.root, "status", "--porcelain")
+        files = changed(self.root, self.plan)
+        prepare(self.root, self.target, "feature", self.head, files)
+        self.assertEqual((self.target / self.plan / "tasks.md").read_text(), "updated")
+        self.assertEqual((self.target / self.plan / "new file").read_text(), "extra")
+        self.assertEqual((self.target / "code").read_text(), "original")
+        self.assertFalse((self.target / "unrelated").exists())
+        with self.assertRaises(ValueError):
+            commit(self.target, "feature", self.head, ["code"], "bad manifest")
+        self.assertNotEqual(commit(self.target, "feature", self.head, files, "change"), self.head)
+        self.assertEqual(git(self.root, "status", "--porcelain"), status)
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), self.head)
+
+    def run_offline(self, *args, complete=0):
+        with patch.object(Path, "cwd", return_value=self.root), \
+                patch("run.check_plan", return_value={"complete": complete}), \
+                patch("run.shutil.which", return_value="installed"), \
+                patch("run.GitHub", side_effect=AssertionError("Unexpected GitHub access")), \
+                patch("run.prepare", side_effect=AssertionError("Unexpected worktree")), \
+                patch("run.run_loop", side_effect=AssertionError("Unexpected workers")), \
+                patch("builtins.print") as output:
+            run.main(["example", *args])
+        return [call.args[0] for call in output.call_args_list]
+
+    def assert_publication_unavailable(self, error, reason):
+        output = self.run_offline()
+        self.assertIn("Publication unavailable", output[0])
+        self.assertRegex(output[0], reason)
+        self.assertIsNone(json.loads(output[1])["github"])
+        with self.assertRaisesRegex(error, reason):
+            self.run_offline("--publish")
+
+    def test_REX_02_REX_07_missing_origin(self):
+        self.assert_publication_unavailable(RuntimeError, "git remote exited")
+
+    def test_REX_02_REX_07_unsupported_push_url(self):
+        git(self.root, "remote", "add", "origin", "https://github.com/owner/project.git")
+        git(self.root, "remote", "set-url", "--push", "origin",
+            "https://example.invalid/owner/project.git")
+        self.assert_publication_unavailable(ValueError, "HTTPS or SSH push URL for origin")
+
+    def test_REX_02_REX_07_chained_url_rewrite(self):
+        git(self.root, "remote", "add", "origin", "project:owner/project.git")
+        git(self.root, "config", "url.https://github.com/.insteadOf", "project:")
+        git(self.root, "config", "url.https://example.invalid/mirror/.insteadOf",
+            "https://github.com/")
+        self.assertEqual(git(self.root, "remote", "get-url", "--push", "origin"),
+                         "https://github.com/owner/project.git")
+        self.assert_publication_unavailable(ValueError, "rewrite")
+
+    def test_REX_02_https_origin(self):
+        git(self.root, "remote", "add", "origin", "https://github.com/owner/project.git")
+        output = self.run_offline()
+        self.assertEqual(json.loads(output[0])["github"], "owner/project")
+
+    def test_REX_02_unavailable(self):
+        for state in ("blocked", "all_done"):
+            info = dict(state=state, changeDir=str(self.root / self.plan))
+            with patch("workspace.command", return_value=json.dumps(info)):
+                with self.assertRaises(ValueError):
+                    check_plan(self.root, "example")
+
+    def test_REX_02_preview_partial_plan(self):
+        git(self.root, "remote", "add", "origin", "git@github.com:owner/project.git")
+        (self.root / "code").write_text("uncommitted feature")
+        output = self.run_offline(complete=1)
+        self.assertEqual(origin(self.root)[1], "owner/project")
+        preview = json.loads(output[0])
+        self.assertEqual(preview["excluded_edit_count"], 1)
+        self.assertIn("excluded edits", output[1])
