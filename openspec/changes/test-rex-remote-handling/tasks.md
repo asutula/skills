@@ -4,9 +4,10 @@
 
 The PR introduces the Rex PR loop described by `add-rex-pr-loop`. This follow-up
 covers its existing remote checks in `skills/rex-pr-loop/scripts/run.py` and
-`review.py`, especially REX-02 and REX-07. Preserve behavior. Exercise the
-runner offline using isolated Git repositories. The PR summary should cover
-both the skill and this additional coverage.
+`review.py`, especially REX-02 and REX-07. The review fixes also restore
+checkout isolation (REX-01) and rejection of unexpected heads (REX-06).
+Exercise the runner offline using isolated Git repositories. The PR summary
+should cover both the skill and this additional coverage.
 
 ## Tasks
 
@@ -14,3 +15,5 @@ both the skill and this additional coverage.
 - [x] 2. Extend the tests for a missing origin and an unsupported push URL. Verify preview reports publication unavailable and live mode fails before contacting GitHub, creating a worktree or launching workers. Include a valid HTTPS GitHub origin as a positive control. Keep all tests offline.
 - [x] 3. Run `python3 scripts/check.py` and confirm the remote cases and existing checks pass.
 - [x] 4. Review the skill instructions, generated references and `rex/agent-reviews` for drift.
+- [x] 5. Reproduce and prevent a second Git URL rewrite during publication. Verify the base fetch preserves the operator's `FETCH_HEAD` (REX-01).
+- [x] 6. Reproduce an initial branch collision and a rewind after verification. Require both to interrupt publication without a handoff (REX-06). Rerun repository checks.

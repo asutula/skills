@@ -13,16 +13,30 @@ from review import GitHub, run_loop
 
 
 class FakeHub(GitHub):
-    def __init__(self):
+    def __init__(self, root):
+        self.root = root
         self.repo = "owner/project"
+        self.remote = "https://github.com/owner/project.git"
         self.base = "main"
         self.base_sha = "base"
         self.pushes = []
         self.comments = []
         self.failure = None
 
-    def push(self, branch, head):
+    def git(self, root, command, *args):
+        assert command == "push" and "--porcelain" in args and args[-2] == "origin"
+        head, ref = args[-1].split(":")
+        assert ref == "refs/heads/branch"
+        old = self.pushes[-1] if self.pushes else ""
+        if self.failure == "collision" or (self.failure == "rewind" and old):
+            old = "start"  # Still a fast-forward unless the push checks the lease.
+        if self.failure == "up-to-date":
+            return f"=\t{head}:{ref}\t[up to date]"
+        leases = [arg for arg in args if arg.startswith("--force-with-lease=")]
+        if leases and leases != [f"--force-with-lease={ref}:{old}"]:
+            raise RuntimeError("stale lease")
         self.pushes.append(head)
+        return f"To origin\n{' ' if old else '*'}\t{head}:{ref}\tupdated\nDone"
 
     def api(self, path, **payload):
         if path == "/pulls":
@@ -55,7 +69,7 @@ class LoopTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name) / "worktree"
         self.root.mkdir()
-        self.hub = FakeHub()
+        self.hub = FakeHub(self.root)
         self.log = []
         self.output = io.StringIO()
         self.fix = True
@@ -103,6 +117,8 @@ class LoopTest(unittest.TestCase):
 
         with patch("workers.shutil.which", return_value="codex"), \
                 patch("workers.command", side_effect=self.rex), patch("review.check_plan"), \
+                patch("review.origin", return_value=(self.hub.remote, self.hub.repo)), \
+                patch("review.git", side_effect=self.hub.git), \
                 patch("review.commit", side_effect=commit), redirect_stdout(self.output):
             run_loop(self.root, "example", "branch", "start", self.hub, rounds)
 
@@ -140,6 +156,27 @@ class LoopTest(unittest.TestCase):
             self.execute()
         self.assertNotIn("ready_for_human_review", self.output.getvalue())
 
+    def test_REX_06_branch_already_exists(self):
+        self.hub.failure = "collision"
+        with self.assertRaisesRegex(RuntimeError, "stale lease"):
+            self.execute()
+        self.assertFalse(self.hub.pushes)
+        self.assertFalse(hasattr(self.hub, "url"))
+
+    def test_REX_06_rewind_after_verification(self):
+        self.hub.failure = "rewind"
+        with self.assertRaisesRegex(RuntimeError, "stale lease"):
+            self.execute()
+        self.assertEqual(self.hub.pushes, ["start+"])
+        self.assertEqual(len(self.hub.comments), 2)
+        self.assertNotIn("ready_for_human_review", self.output.getvalue())
+
+    def test_REX_06_branch_already_at_proposed_head(self):
+        self.hub.failure = "up-to-date"
+        with self.assertRaisesRegex(RuntimeError, "already"):
+            self.execute()
+        self.assertFalse(hasattr(self.hub, "url"))
+
     def test_REX_06_closed(self):
         self.hub.failure = "closed"
         with self.assertRaisesRegex(RuntimeError, "PR state"):
@@ -162,6 +199,12 @@ class LoopTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "publication"):
             self.execute()
         self.assertEqual(len(self.log), 2)
+
+    def test_REX_07_origin_changed_before_push(self):
+        with patch("review.origin", return_value=("https://github.com/owner/other", "owner/other")), \
+                patch("review.git") as git, self.assertRaisesRegex(ValueError, "Origin changed"):
+            self.hub.push("branch", "start+", "")
+        git.assert_not_called()
 
     def test_REX_07_failure(self):
         self.failure = "worker"

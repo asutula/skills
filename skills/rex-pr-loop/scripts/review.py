@@ -2,6 +2,7 @@
 
 import json
 import re
+from uuid import uuid4
 
 from workers import REVIEWERS, Workers
 from workspace import check_plan, command, commit, git
@@ -13,6 +14,9 @@ def origin(root):
                          r"([\w.-]+/[\w.-]+?)(?:\.git)?/?", remote)
     if not match:
         raise ValueError("Expected one github.com HTTPS or SSH push URL for origin")
+    # The base fetch uses the push URL, which can differ from origin's fetch URL.
+    if git(root, "ls-remote", "--get-url", remote) != remote:
+        raise ValueError("Git would rewrite the validated origin URL during fetch")
     return remote, match[1]
 
 
@@ -25,9 +29,14 @@ class GitHub:
             raise ValueError(f"Check repository name and push permission for {self.repo}")
         self.base = base or metadata["default_branch"]
         git(root, "check-ref-format", "--branch", self.base)
-        git(root, "fetch", "--no-tags", self.remote, "refs/heads/" + self.base)
-        self.base_sha = git(root, "rev-parse", "FETCH_HEAD")
-        git(root, "merge-base", self.base_sha, "HEAD")
+        ref = f"refs/rex-pr-loop/{uuid4().hex}"
+        git(root, "fetch", "--no-tags", "--no-write-fetch-head", self.remote,
+            f"refs/heads/{self.base}:{ref}")
+        try:
+            self.base_sha = git(root, "rev-parse", ref)
+            git(root, "merge-base", self.base_sha, "HEAD")
+        finally:
+            git(root, "update-ref", "-d", ref)
         print(f"Publishing to {self.repo} against {self.base} ({self.base_sha})", flush=True)
 
     def api(self, path, **payload):
@@ -38,8 +47,15 @@ class GitHub:
             data = json.dumps(payload).encode()
         return json.loads(command(self.root, *args, data=data))
 
-    def push(self, branch, head):
-        git(self.root, "push", "--no-follow-tags", self.remote, f"{head}:refs/heads/{branch}")
+    def push(self, branch, head, expected):
+        if origin(self.root) != (self.remote, self.repo):
+            raise ValueError("Origin changed during publication")
+        ref = f"refs/heads/{branch}"
+        result = git(self.root, "push", "--porcelain", "--no-follow-tags",
+                     f"--force-with-lease={ref}:{expected}", "origin", f"{head}:{ref}")
+        # Git reports an up-to-date ref as success even if the lease did not match.
+        if any(line.startswith("=\t") for line in result.splitlines()):
+            raise RuntimeError(f"Remote {branch} was already at {head}. Inspect before retrying.")
 
     def open(self, branch, message):
         pr = self.api("/pulls", head=branch, base=self.base,
@@ -84,7 +100,7 @@ def run_loop(root, change, branch, head, github, rounds):
         if number:
             github.verify(branch, previous)
         if new != previous:
-            github.push(branch, new)
+            github.push(branch, new, previous if number else "")
         elif not number:
             raise ValueError("Coder provided no changes")
         return new, message

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/rex-pr-loop/scripts"))
 import run
-from review import origin
+from review import GitHub, origin
 from workspace import changed, check_plan, commit, git, prepare
 
 
@@ -34,6 +34,18 @@ class WorkspaceTest(unittest.TestCase):
         prepare(self.root, self.target, "feature", self.head, changed(self.root, self.plan))
         self.assertEqual((self.target / self.plan / "tasks.md").read_text(), "plan")
         self.assertFalse(changed(self.target))
+
+    def test_REX_01_fetch_preserves_operator_state(self):
+        fetch_head = self.root / ".git/FETCH_HEAD"
+        original = b"previous fetch result\n"
+        fetch_head.write_bytes(original)
+        metadata = dict(full_name="owner/project", permissions={"push": True})
+        with patch("review.origin", return_value=(str(self.root), "owner/project")), \
+                patch.object(GitHub, "api", return_value=metadata), patch("builtins.print"):
+            hub = GitHub(self.root, "main")
+        self.assertEqual(hub.base_sha, self.head)
+        self.assertEqual(fetch_head.read_bytes(), original)
+        self.assertEqual(git(self.root, "for-each-ref", "--format=%(refname)"), "refs/heads/main")
 
     def test_REX_01_local(self):
         (self.root / "code").write_text("private edit")
@@ -81,6 +93,15 @@ class WorkspaceTest(unittest.TestCase):
         git(self.root, "remote", "set-url", "--push", "origin",
             "https://example.invalid/owner/project.git")
         self.assert_publication_unavailable(ValueError, "HTTPS or SSH push URL for origin")
+
+    def test_REX_02_REX_07_chained_url_rewrite(self):
+        git(self.root, "remote", "add", "origin", "project:owner/project.git")
+        git(self.root, "config", "url.https://github.com/.insteadOf", "project:")
+        git(self.root, "config", "url.https://example.invalid/mirror/.insteadOf",
+            "https://github.com/")
+        self.assertEqual(git(self.root, "remote", "get-url", "--push", "origin"),
+                         "https://github.com/owner/project.git")
+        self.assert_publication_unavailable(ValueError, "rewrite")
 
     def test_REX_02_https_origin(self):
         git(self.root, "remote", "add", "origin", "https://github.com/owner/project.git")
