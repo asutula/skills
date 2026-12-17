@@ -5,6 +5,10 @@ import re
 import time
 from uuid import uuid4
 
+from discussion import Discussion, confirm
+from findings import check_answers
+from overview import Overview
+from view import offer
 from workers import REVIEWERS, Workers
 from workspace import check_plan, command, commit, git
 
@@ -40,7 +44,7 @@ class GitHub:
             git(root, "update-ref", "-d", ref)
         print(f"Publishing to {self.repo} against {self.base} ({self.base_sha})", flush=True)
 
-    def api(self, path, *, timeout=120, **payload):
+    def api(self, path, /, *, timeout=120, **payload):
         args = ["gh", "api", "--hostname", "github.com", f"repos/{self.repo}{path}"]
         data = None
         if payload:
@@ -71,9 +75,11 @@ class GitHub:
                                f"Observed {observed or 'missing branch'}.")
 
     def open(self, branch, message):
-        pr = self.api("/pulls", head=branch, base=self.base,
+        pr = self.api("/pulls", head=branch, base=self.base, draft=True,
                       title=message["title"], body=message["body"])
         self.number = int(pr["number"])
+        self.node = pr["node_id"]
+        self.draft = True
         self.url = pr["html_url"]
         print(f"PR {self.url}", flush=True)
 
@@ -88,6 +94,8 @@ class GitHub:
                     or source["ref"] != branch or base["ref"] != self.base
                     or base["sha"] != self.base_sha):
                 break
+            if pr.get("draft") is not self.draft:
+                raise RuntimeError(f"Unexpected PR draft status at {self.url}")
             if source["sha"] == head:
                 return
             # Only the first verification after a revision push may see the old head.
@@ -104,35 +112,51 @@ class GitHub:
             f"Observed {pr['state']} {repo}:{source['ref']}@{source['sha']} "
             f"into {base['ref']}@{base['sha']}.")
 
-    def post(self, role, number, head, message):
-        decision = {"approve": "APPROVE", "request_changes": "REQUEST CHANGES",
-                    "ready": "REPLY"}[message["decision"]]
-        body = f"**{role} agent · {decision} · round {number}**\n\nCommit `{head}`\n\n{message['body']}"
-        posted = self.api(f"/issues/{self.number}/comments", body=body)
-        print(f"{role} {decision} {posted['html_url']}", flush=True)
-        return {"id": int(posted["id"]), "link": posted["html_url"], "body": body}
+    def graphql(self, query, **variables):
+        data = json.dumps(dict(query=query, variables=variables)).encode()
+        result = json.loads(command(self.root, "gh", "api", "--hostname", "github.com",
+                                    "graphql", "--input", "-", data=data))
+        if result.get("errors") or not result.get("data"):
+            raise RuntimeError(f"GitHub GraphQL failed: {result.get('errors')}")
+        return result["data"]
 
-    def confirm(self, posted):
-        comment = self.api(f"/issues/comments/{posted['id']}")
-        if (comment["body"].replace("\r\n", "\n").strip() != posted["body"].replace("\r\n", "\n").strip()
-                or not comment["issue_url"].endswith(f"/issues/{self.number}")
-                or comment["html_url"] != posted["link"]):
-            raise RuntimeError(f"Could not confirm comment at {posted['link']}")
-        return {"link": comment["html_url"], "body": comment["body"]}
+    def ready(self):
+        data = self.graphql("""
+          mutation($id: ID!) {
+            markPullRequestReadyForReview(input: {pullRequestId: $id}) {
+              pullRequest { id isDraft }
+            }
+          }
+        """, id=self.node)
+        pr = data["markPullRequestReadyForReview"]["pullRequest"]
+        if pr["id"] != self.node or pr["isDraft"] is not False:
+            raise RuntimeError(f"Could not mark {self.url} ready")
+        self.draft = False
 
 
 def run_loop(root, change, branch, head, github, rounds):
-    workers = Workers(root, change)
-    discussion = []
+    with Overview(root.parent) as overview:
+        workers = Workers(root, change, overview)
+        coordinate(workers, branch, head, github, rounds)
+
+
+def coordinate(workers, branch, head, github, rounds):
+    report = workers.overview.report
+    discussion = Discussion(github, workers.root.parent, report)
 
     def code(number, previous):
-        job = workers.start("Coder", number, previous, github.base_sha, discussion)
+        job = workers.start("Coder", number, previous, github.base_sha, discussion.context() if number else {})
         message = workers.finish(job)
-        check_plan(root, change, expected="all_done")
-        new = commit(root, branch, previous, message["files"], message["title"])
+        check_answers("Coder", message, discussion.findings)
+        if number:
+            discussion.verify()
+        report(f"Coder-{number}", "Checking completed tasks and changed files")
+        check_plan(workers.root, workers.change, expected="all_done")
+        new = commit(workers.root, branch, previous, message["files"], message["title"])
         if number:
             github.verify(branch, previous)
         if new != previous:
+            report("Publishing", new[:10])
             github.push(branch, new, previous if number else "")
         elif not number:
             raise ValueError("Coder provided no changes")
@@ -140,20 +164,37 @@ def run_loop(root, change, branch, head, github, rounds):
 
     head, initial = code(0, head)
     github.open(branch, initial)
+    report("Pull request", github.url)
+    offer(workers.root.parent, workers.session, workers.window, github.url, report)
     for number in range(1, rounds + 1):
         github.verify(branch, head)
-        jobs = [workers.start(role, number, head, github.base_sha, discussion)
-                for role in REVIEWERS]
-        reviews = {job[0]: workers.finish(job) for job in jobs}
+        report(f"Round {number} of {rounds}", f"Reviewing {head[:10]}")
+        reviews = workers.reviews(number, head, github.base_sha, discussion.context())
         github.verify(branch, head)
-        posted = [github.post(role, number, head, reviews[role]) for role in REVIEWERS]
-        discussion.extend(github.confirm(comment) for comment in posted)
+        report("Discussion", "Verifying findings and replies")
+        remaining = discussion.review(number, head, reviews)
         github.verify(branch, head)
-        if all(reviews[role]["decision"] == "approve" for role in REVIEWERS):
-            links = [comment["link"] for comment in posted]
+        signed = {role: discussion.sign_off(role, number, head, reviews[role])
+                  for role in REVIEWERS if reviews[role]["decision"] == "approve"}
+        if not remaining and len(signed) == len(REVIEWERS):
+            links = [receipt["link"] for receipt in signed.values()]
             if len(set(links)) != len(REVIEWERS):
                 raise ValueError("Expected two distinct sign-offs")
+            for receipt in signed.values():
+                confirm(github, receipt)
+            discussion.verify()
+            github.verify(branch, head)
             github.verify_remote_head(branch, head)
+            github.ready()
+            github.verify(branch, head)
+            discussion.verify()
+            for receipt in signed.values():
+                confirm(github, receipt)
+            github.verify_remote_head(branch, head)
+            report("Commit", head)
+            for role, link in zip(REVIEWERS, links):
+                report(f"{role} sign-off", link)
+            report("Ready", f"Open for human review · {github.url}", "done")
             print(json.dumps(dict(ready_for_human_review=github.url, commit=head,
                                   sign_offs=links), indent=2), flush=True)
             return
@@ -162,4 +203,4 @@ def run_loop(root, change, branch, head, github, rounds):
         previous = head
         head, reply = code(number, previous)
         github.verify(branch, head, previous=previous if head != previous else None)
-        discussion.append(github.confirm(github.post("Coder", number, head, reply)))
+        discussion.coder(head, reply)

@@ -1,2 +1,4 @@
 ## 2026-12-17
+* **Creation** [2026-12-17T23:22:34Z]: Documented concept `rex/review-threads.md` (Track resolution for each agent finding). — Record the choice of GitHub threads and linked PR-wide replies.
+* **Creation** [2026-12-17T19:42:39Z]: Documented concept `rex/worker-exits.md` (Verify Rex worker exits). — Record local Rex worker exit and recovery observations.
 * **Creation** [2026-12-17T18:39:47Z]: Documented concept `rex/agent-reviews.md` (Delegate OpenSpec work with agent sign-offs). — Record the operator’s choices for Rex delegation and GitHub review.

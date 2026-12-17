@@ -4,9 +4,10 @@
 
 Use [rex-pr-loop](skills/rex-pr-loop/SKILL.md) from the target repository.
 The current agent coordinates a Codex coder, a spec reviewer and a code
-quality reviewer. The runner publishes the coder's PR and their discussion
-through your GitHub login. [Two agent sign-offs](knowledge/rex/agent-reviews.md)
-on the same commit end the run and leave the PR open for you.
+quality reviewer. The runner publishes a draft PR and agent discussions
+through your GitHub login. After all findings are resolved and
+[both agents sign off](knowledge/rex/agent-reviews.md) on the same commit,
+it marks the PR ready for your review and leaves it open.
 
 To make the skill available across projects, link the folder into
 `~/.agents/skills/` and start a new agent session. Try this prompt.
@@ -24,18 +25,49 @@ python3 "$runner" add-export --publish --rounds 4
 
 Preview is local. Live runs need Rex, Codex CLI, Git, Python 3.9+, OpenSpec
 with a local task list, and GitHub CLI authenticated for a github.com
-`origin` with push and PR access. Check the commits on HEAD before publishing.
+`origin` with push, draft PR and review thread access. Check the commits on HEAD before publishing.
 The new branch starts there and includes local edits under the named change.
 Commit any other work the plan depends on first. Use `--base BRANCH` to
 override the default target. Each live run opens a new Rex session and
 can consume up to three Codex turns per round.
 
-Keep the runner running until it prints the PR, SHA and two comment links.
-Each turn uses a fresh context with the prior agent discussion. Other PR
-comments and CI are outside the loop. If a worker times out, a revision
-changes unexpectedly or the limit is reached, inspect the Rex panes and
-`~/.local/state/rex-pr-loop/` before continuing manually. Worktrees and
-turn files remain there for inspection. A new invocation starts a new run.
+### Follow a run
+
+Keep the runner alive and watch **Overview**, the session's only tab.
+It shows the current round, commit, open and resolved counts and PR links. Each
+turn gets a detached Rex block and a fresh Codex context with the prior
+agent discussion. CI and unrelated human discussions stay outside the loop.
+
+Each finding gets an ID such as `Quality-1-2` (the second quality finding
+in round 1). Single lines, ranges and files have GitHub review threads.
+PR-wide findings use top-level comments with replies linked to the original.
+The runner tracks those resolutions in `discussion.json` beside the worktree.
+The coder answers each open finding. Only its reviewer can request closure
+after checking the fix or explanation. Outdated threads still need a verdict.
+Unexpected edits, resolutions or outside replies in a managed thread stop the run.
+
+With [tuicr](https://github.com/agavra/tuicr) installed, run the **Review in Rex**
+command printed in Overview from a shell. It opens a floating PR view in the
+same window. Use `:reload` after a push, `:comments all` to include outdated
+and resolved threads, and `:q` to return to Overview. Follow the Overview
+links for PR-wide exchanges. The viewer is optional and never submits on launch.
+
+For raw output, use the printed session ID and a label from Overview.
+`Coder-0` implements the plan. `Spec-1` and `Quality-1` review it.
+`Coder-1` responds if needed, then the next review is round 2.
+
+```sh
+rex block ls -s SESSION_ID
+rex capture -s SESSION_ID -b Spec-1 --trim --unwrap
+rex block call -s SESSION_ID -b Spec-1 process
+```
+
+The runner checks each worker's exit and structured result, then verifies
+the run's findings, both sign-off comments and the PR and remote commit before reporting
+**Ready**. If it stops, inspect the last milestone, GitHub and the run
+directory under `~/.local/state/rex-pr-loop/`. It contains `overview.jsonl`,
+the worktree and each turn's `block.json` and available results. A timed-out
+worker can still be running. A new invocation starts a new run.
 
 ## Start here
 
