@@ -1,6 +1,41 @@
-# New project
+# Agent skills
 
-Describe what this project does, who uses it and how to run it here.
+## Delegate an OpenSpec change in Rex
+
+Use [rex-pr-loop](skills/rex-pr-loop/SKILL.md) from the target repository.
+The current agent coordinates a Codex coder, a spec reviewer and a code
+quality reviewer. The runner publishes the coder's PR and their discussion
+through your GitHub login. [Two agent sign-offs](knowledge/rex/agent-reviews.md)
+on the same commit end the run and leave the PR open for you.
+
+To make the skill available across projects, link the folder into
+`~/.agents/skills/` and start a new agent session. Try this prompt.
+
+> Use $rex-pr-loop for add-export. Preview the plan and target first.
+
+Or run the Python script directly from a trusted target checkout. Set
+`runner` to the absolute script path in this repository.
+
+```sh
+runner=/path/to/skills/rex-pr-loop/scripts/run.py
+python3 "$runner" add-export
+python3 "$runner" add-export --publish --rounds 4
+```
+
+Preview is local. Live runs need Rex, Codex CLI, Git, Python 3.9+, OpenSpec
+with a local task list, and GitHub CLI authenticated for a github.com
+`origin` with push and PR access. Check the commits on HEAD before publishing.
+The new branch starts there and includes local edits under the named change.
+Commit any other work the plan depends on first. Use `--base BRANCH` to
+override the default target. Each live run opens a new Rex session and
+can consume up to three Codex turns per round.
+
+Keep the runner running until it prints the PR, SHA and two comment links.
+Each turn uses a fresh context with the prior agent discussion. Other PR
+comments and CI are outside the loop. If a worker times out, a revision
+changes unexpectedly or the limit is reached, inspect the Rex panes and
+`~/.local/state/rex-pr-loop/` before continuing manually. Worktrees and
+turn files remain there for inspection. A new invocation starts a new run.
 
 ## Start here
 
@@ -30,8 +65,7 @@ initialization.
 
 ## Work on the application
 
-The first checkout has no published contracts, changes or application
-tests. [Connect application tests](knowledge/shared/repository-checks.md#add-application-tests).
+Run the offline tests with `python3 scripts/check.py --app-only`.
 
 - Read [AGENTS.md](AGENTS.md) and [choose a workflow](.starter/agent-instructions.md#choosing-a-workflow).
 - Before importing a report or handoff, [review how to preserve and cite source material](knowledge/shared/maintain-knowledge.md#import-source-material).
