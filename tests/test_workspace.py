@@ -54,13 +54,38 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(git(self.root, "status", "--porcelain"), status)
         self.assertEqual(git(self.root, "rev-parse", "HEAD"), self.head)
 
-    def test_REX_02_preview(self):
+    def run_offline(self, *args, complete=0):
         with patch.object(Path, "cwd", return_value=self.root), \
-                patch("run.check_plan", return_value={}), patch("run.prepare") as prepare_worker, \
+                patch("run.check_plan", return_value={"complete": complete}), \
+                patch("run.shutil.which", return_value="installed"), \
+                patch("run.GitHub", side_effect=AssertionError("Unexpected GitHub access")), \
+                patch("run.prepare", side_effect=AssertionError("Unexpected worktree")), \
+                patch("run.run_loop", side_effect=AssertionError("Unexpected workers")), \
                 patch("builtins.print") as output:
-            run.main(["example"])
-            prepare_worker.assert_not_called()
-            self.assertIn("Publication unavailable", output.call_args_list[0].args[0])
+            run.main(["example", *args])
+        return [call.args[0] for call in output.call_args_list]
+
+    def assert_publication_unavailable(self, error, reason):
+        output = self.run_offline()
+        self.assertIn("Publication unavailable", output[0])
+        self.assertRegex(output[0], reason)
+        self.assertIsNone(json.loads(output[1])["github"])
+        with self.assertRaisesRegex(error, reason):
+            self.run_offline("--publish")
+
+    def test_REX_02_REX_07_missing_origin(self):
+        self.assert_publication_unavailable(RuntimeError, "git remote exited")
+
+    def test_REX_02_REX_07_unsupported_push_url(self):
+        git(self.root, "remote", "add", "origin", "https://github.com/owner/project.git")
+        git(self.root, "remote", "set-url", "--push", "origin",
+            "https://example.invalid/owner/project.git")
+        self.assert_publication_unavailable(ValueError, "HTTPS or SSH push URL for origin")
+
+    def test_REX_02_https_origin(self):
+        git(self.root, "remote", "add", "origin", "https://github.com/owner/project.git")
+        output = self.run_offline()
+        self.assertEqual(json.loads(output[0])["github"], "owner/project")
 
     def test_REX_02_unavailable(self):
         for state in ("blocked", "all_done"):
@@ -72,11 +97,8 @@ class WorkspaceTest(unittest.TestCase):
     def test_REX_02_preview_partial_plan(self):
         git(self.root, "remote", "add", "origin", "git@github.com:owner/project.git")
         (self.root / "code").write_text("uncommitted feature")
-        with patch.object(Path, "cwd", return_value=self.root), \
-                patch("run.check_plan", return_value={"complete": 1}), \
-                patch("builtins.print") as output:
-            run.main(["example"])
+        output = self.run_offline(complete=1)
         self.assertEqual(origin(self.root)[1], "owner/project")
-        preview = json.loads(output.call_args_list[0].args[0])
+        preview = json.loads(output[0])
         self.assertEqual(preview["excluded_edit_count"], 1)
-        self.assertIn("excluded edits", output.call_args_list[1].args[0])
+        self.assertIn("excluded edits", output[1])
