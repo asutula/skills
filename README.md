@@ -28,8 +28,19 @@ with a local task list, and GitHub CLI authenticated for a github.com
 `origin` with push, draft PR and review thread access. Check the commits on HEAD before publishing.
 The new branch starts there and includes local edits under the named change.
 Commit any other work the plan depends on first. Use `--base BRANCH` to
-override the default target. Each live run opens a new Rex session and
-can consume up to three agent turns per round.
+override the default target. Each live run can consume up to three agent turns per round.
+
+### Choose where the tabs open
+
+The skill keeps **Overview** and **PR #N** in the orchestrator's Rex session
+when its ID is known. Both open in the background and carry the same run
+suffix. You can also name the session in your prompt. If the origin is
+unknown, the skill uses a dedicated session. Each run gets its own worktree.
+
+For direct CLI use, find the full session ID with `rex ls --json` and pass
+`--session SESSION_ID` to both preview and publication. Preview reports
+the requested destination offline. A live run checks the ID before creating
+the worktree. Use `--new-session` or omit both options for a dedicated session.
 
 ### Choose a team
 
@@ -56,12 +67,12 @@ OpenCode return JSON by instruction. Invalid results stop the run.
 
 ### Follow a run
 
-Try the layout from this repository with `python3 skills/rex-pr-loop/scripts/demo.py`.
-It opens a new Rex session and replays a simulated review without starting
+Try the layout with `python3 skills/rex-pr-loop/scripts/demo.py --session SESSION_ID`
+or substitute `--new-session`. The demo replays a simulated review without starting
 agents or contacting GitHub. With tuicr installed, the second tab shows
 a local **Sample diff**. The panes stay open for inspection.
 
-Keep the runner alive and watch **Overview**, the session's first tab.
+Keep the runner alive and watch **Overview**.
 The top left pane shows the current round, commit, finding counts and PR links.
 The other three panes follow Coder, Spec and Quality across rounds.
 They show reported activity, elapsed time and time since the last event
@@ -89,17 +100,18 @@ command printed in Overview to restore a closed tab. If tuicr fails at startup
 and Rex keeps the error tab, close that tab before retrying. The launcher
 never sends keystrokes or submits a review. The PR link works without tuicr.
 
-For the readable timeline use a role label. For process details or stderr,
-use the printed session ID and a turn label from Overview.
+Use full IDs for diagnostics because several runs can share labels. Get
+the role pane ID from `panes.json` and the worker ID from the turn's
+`block.json` in the run directory, for example `Spec-1/block.json`.
 `Coder-0` implements the plan. `Spec-1` and `Quality-1` review it.
 `Coder-1` responds if needed, then the next review is round 2.
 
 ```sh
 rex block ls -s SESSION_ID
-rex capture -s SESSION_ID -b Spec --trim --unwrap
-rex block call -s SESSION_ID -b Spec program_status
-rex capture -s SESSION_ID -b Spec-1 --trim --unwrap
-rex block call -s SESSION_ID -b Spec-1 process
+rex capture -s SESSION_ID -b PANE_ID --trim --unwrap
+rex block call -s SESSION_ID -b PANE_ID program_status
+rex capture -s SESSION_ID -b WORKER_ID --trim --unwrap
+rex block call -s SESSION_ID -b WORKER_ID process
 ```
 
 The runner checks each worker's exit and structured result, then verifies

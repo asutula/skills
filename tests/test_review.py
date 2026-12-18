@@ -140,9 +140,18 @@ class LoopTest(unittest.TestCase):
             if self.failure == "unidentified session":
                 return b'{"session_id":""}'
             self.session = "session-id"
+            self.window = "window:abc"
             return json.dumps(dict(session_id=self.session, initial_windows=[
-                dict(window_id="window:abc", block_ids=["main"])]))
+                dict(window_id=self.window, block_ids=["main"])]))
         self.assertEqual(args[args.index("-s") + 1], self.session)
+        if args[1:3] == ("window", "new"):
+            self.assertIn("Overview · " + cwd.parent.name, args)
+            self.assertIn("--focus=false", args)
+            self.assertIn("--keep-open", args)
+            self.window = "window:def"
+            if self.failure == "malformed window":
+                return b'{"window_id":"window:def","block_ids":"wrong"}'
+            return json.dumps(dict(window_id=self.window, block_ids=["main"]))
         if args[1:3] == ("block", "rename"):
             self.assertEqual(args[-2:], ("main", "Overview"))
             return b""
@@ -174,6 +183,7 @@ class LoopTest(unittest.TestCase):
         label = folder.name
         self.assertEqual(request["label"], label)
         self.assertIn(label, request["idempotency_key"])
+        self.assertIn(self.window, request["idempotency_key"])
         self.log.append(("start", label))
         if self.failure == "unidentified block":
             return b'{}'
@@ -204,9 +214,13 @@ class LoopTest(unittest.TestCase):
         agent = json.loads((folder / "agent.json").read_text())["agent"]
         self.assertEqual(options["command"][-2], agent)
         response(agent, folder, message)
-        return json.dumps(dict(block_id=label))
+        return json.dumps(dict(block_id=self.block_prefix + label))
 
-    def execute(self, rounds=2, choices=None):
+    def execute(self, rounds=2, choices=None, session=None):
+        self.block_prefix = "block:" if session else ""
+        if session:
+            self.session = session
+
         def commit(root, branch, old, files, title):
             return old + "+" if files else old
 
@@ -216,7 +230,28 @@ class LoopTest(unittest.TestCase):
                 patch("review.origin", return_value=(self.hub.remote, self.hub.repo)), \
                 patch("review.git", side_effect=self.hub.git), \
                 patch("review.commit", side_effect=commit), redirect_stdout(self.output):
-            run_loop(self.root, "example", "branch", "start", self.hub, rounds, choices)
+            run_loop(self.root, "example", "branch", "start", self.hub, rounds, choices, session)
+
+    def test_SES_01_SES_05_shared_review_loop(self):
+        with patch("view.command", return_value=b'{"window_id":"window:a","block_ids":["block:b"]}') as tab:
+            self.execute(session="session:123")
+        tab.assert_called_once()
+        self.assertEqual(tab.call_args.args[1:], ("rex", "api", "call", "-s", "session:123",
+                                                  "session.new_window", "-"))
+        request = json.loads(tab.call_args.kwargs["data"])
+        self.assertFalse(request["focus"])
+        self.assertEqual(request["window_label"], "PR #9 · " + self.root.parent.name)
+        self.assertIn("window:def", request["idempotency_key"])
+        self.assertIn("rex capture -s session:123 -b block:Coder-0 --trim", self.milestones()[1][2])
+        self.assertIn(("wait", "block:Quality-2"), self.log)
+        self.assertIn("ready_for_human_review", self.output.getvalue())
+
+    def test_SES_03_unconfirmed_window(self):
+        self.failure = "malformed window"
+        with self.assertRaisesRegex(RuntimeError, "Missing Rex block ID"):
+            self.execute(session="session:123")
+        self.assertFalse(self.log)
+        self.assertFalse(self.hub.pushes)
 
     def test_ACT_02_ACT_06_mixed_team(self):
         self.execute(choices={"Coder": {"agent": "opencode"}, "Spec": {"agent": "codex"},

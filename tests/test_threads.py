@@ -89,6 +89,7 @@ class SampleTurns:
         self.change = "example"
         self.session = "session:123"
         self.window = "window:abc"
+        self.suffix = ""
         self.overview = self
         self.rows = []
         self.bad_answer = False

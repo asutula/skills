@@ -15,9 +15,27 @@ from pane import Events, follow, footer
 
 
 class ActivityTest(unittest.TestCase):
+    def test_SES_01_SES_02_SES_03_demo_target(self):
+        session = "session:01234567-0000-1234-abcd-000000000000"
+        with tempfile.TemporaryDirectory() as tmp, patch("demo.play") as play, \
+                patch("demo.tempfile.mkdtemp", return_value=tmp) as create, \
+                patch("placement.command", return_value=json.dumps(dict(session_id=session))) as rex, \
+                patch("builtins.print"), patch("sys.stderr"):
+            demo.main(["--new-session"])
+            rex.assert_not_called()
+            play.assert_called_once_with(Path(tmp).resolve(), 1.5, None)
+            demo.main(["--session", session])
+            rex.assert_called_once()
+            play.assert_called_with(Path(tmp).resolve(), 1.5, session)
+            rex.side_effect = RuntimeError("Missing session")
+            with self.assertRaises(SystemExit):
+                demo.main(["--session", session])
+            self.assertEqual(create.call_count, 2)
+            self.assertEqual(play.call_count, 2)
+
     def test_TAB_04_ACT_04_simulation(self):
         with tempfile.TemporaryDirectory() as tmp, \
-                patch("demo.dashboard", return_value=("session:123", "window:456")) as layout, \
+                patch("demo.dashboard", return_value=("session:123", "window:456", "")) as layout, \
                 patch("view.shutil.which", return_value="/bin/tuicr"), \
                 patch("view.command", return_value=b'{"window_id":"window:a","block_ids":["block:b"]}') as tab, \
                 patch("subprocess.run", side_effect=AssertionError("Unexpected external command")):

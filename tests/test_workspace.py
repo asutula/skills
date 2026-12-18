@@ -12,6 +12,9 @@ from review import GitHub, origin
 from workspace import changed, check_plan, commit, git, prepare
 
 
+SESSION = "session:01a286a7-eba0-796e-a84e-123456789abc"
+
+
 class WorkspaceTest(unittest.TestCase):
     def setUp(self):
         env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
@@ -150,6 +153,29 @@ class WorkspaceTest(unittest.TestCase):
         git(self.root, "remote", "add", "origin", "https://github.com/owner/project.git")
         output = self.run_offline()
         self.assertEqual(json.loads(output[0])["github"], "owner/project")
+
+    def test_SES_02_SES_04_preview_without_rex(self):
+        git(self.root, "remote", "add", "origin", "https://github.com/owner/project.git")
+        with patch.dict(os.environ, REX_BLOCK="unrelated", REX_SESSION=SESSION), \
+                patch("placement.command", side_effect=AssertionError("Unexpected Rex call")):
+            for args, expected in [((), "new"), (("--new-session",), "new"),
+                                   (("--session", SESSION), SESSION)]:
+                self.assertEqual(json.loads(self.run_offline(*args)[0])["rex_session"], expected)
+
+    def test_SES_03_invalid_session_stops_before_publication(self):
+        git(self.root, "remote", "add", "origin", "https://github.com/owner/project.git")
+        with patch("placement.command", return_value=b'{"session_id":"different"}') as rex:
+            with self.assertRaisesRegex(ValueError, "did not confirm"):
+                self.run_offline("--publish", "--session", SESSION)
+            rex.assert_called_once_with(self.root, "rex", "window", "ls", "-s", SESSION, "--json")
+            rex.side_effect = RuntimeError("session not found")
+            with self.assertRaisesRegex(RuntimeError, "session not found"):
+                self.run_offline("--publish", "--session", SESSION)
+        with patch("sys.stderr"):
+            for args in [("--session", ""), ("--session", "session:abc"),
+                         ("--session", SESSION, "--new-session")]:
+                with self.assertRaises(SystemExit):
+                    self.run_offline("--publish", *args)
 
     @unittest.skipIf(sys.version_info < (3, 11), "TOML needs Python 3.11")
     def test_ACT_01_preview_and_missing_tool(self):

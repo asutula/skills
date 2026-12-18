@@ -17,33 +17,34 @@ VIEW_ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError, IndexErro
                subprocess.TimeoutExpired)
 
 
-def offer(directory, session, window, url, report):
+def offer(directory, session, window, url, report, suffix=""):
     """The viewer never gates the reviews. Run once after opening the draft."""
     if not window:
         report("Review", f"tuicr pr {url}")
         return
     launch = shlex.join(["python3", str(Path(__file__).resolve()), str(directory)])
     try:
-        (directory / "view.json").write_text(json.dumps(dict(session=session, window=window, url=url)))
+        info = dict(session=session, window=window, url=url, suffix=suffix)
+        (directory / "view.json").write_text(json.dumps(info))
         show(directory)
     except VIEW_ERRORS as error:
         report("Review tab", f"Unavailable · {error}")
     else:
-        report("Review tab", f"PR #{url.rsplit('/', 1)[1]} · use :reload after updates")
+        report("Review tab", f"PR #{url.rsplit('/', 1)[1]}{suffix} · use :reload after updates")
     report("Reopen review", launch)
     print(f"Reopen review  {launch}", flush=True)
 
 
-def new_tab(root, session, title, build_command, previous=""):
+def new_tab(root, session, window, title, build_command, previous=""):
     viewer = shutil.which("tuicr")
     if not viewer:
         raise ValueError("Install tuicr to view the review in Rex")
     options = dict(command=build_command(viewer), cwd=str(root), env={"PATH": os.environ["PATH"]},
                    shell="none", login=False)
     block = dict(flavor="com.superlogical.terminal.shell", label="tuicr", options=options)
-    # Retrying an uncertain creation is safe. A deliberately closed tab gets a new key.
+    # Each Overview owns one viewer. Only a deliberately closed tab needs a new key.
     request = dict(window_label=title, layout=dict(block=block), focus=False,
-                   idempotency_key=f"{session}-tuicr-{title}-{previous}")
+                   idempotency_key=f"{window}-tuicr-{previous}")
     created = json.loads(command(root, "rex", "api", "call", "-s", session,
                                  "session.new_window", "-", data=json.dumps(request).encode(),
                                  timeout=12))
@@ -67,8 +68,8 @@ def show(directory):
         blocks = json.loads(command(root, "rex", "block", "ls", "-s", session, "--json"))
         if any(b["block_id"] == previous for b in blocks["blocks"]):
             return previous
-    title = f"PR #{url.rsplit('/', 1)[1]}"
-    info["block"] = new_tab(root, session, title,
+    title = f"PR #{url.rsplit('/', 1)[1]}" + info.get("suffix", "")
+    info["block"] = new_tab(root, session, window, title,
                             lambda viewer: [viewer, "--no-update-check", "pr", url], previous)
     path.write_text(json.dumps(info))
     return info["block"]

@@ -1,4 +1,4 @@
-"""Play a simulated review in a new Rex session. No agent or GitHub calls."""
+"""Play a simulated review in Rex. No agent or GitHub calls."""
 
 import argparse
 import json
@@ -7,6 +7,7 @@ import tempfile
 import time
 
 from overview import Overview
+from placement import check_session, session_options
 from view import VIEW_ERRORS, new_tab
 from workers import dashboard
 
@@ -35,12 +36,12 @@ diff --git a/README.md b/README.md
 """
 
 
-def sample_tab(root, session, overview):
+def sample_tab(root, session, window, suffix, overview):
     diff = root.parent / "sample.diff"
     try:
         diff.write_text(SAMPLE)
         # --stdin consumes the patch and tuicr reads interactive keys from its TTY.
-        new_tab(root, session, "Sample diff", lambda viewer: [
+        new_tab(root, session, window, "Sample diff" + suffix, lambda viewer: [
             "/bin/sh", "-c", 'exec "$1" --no-update-check --stdin < "$2"', "sample", viewer, str(diff)])
     except VIEW_ERRORS as error:
         overview.report("Sample diff", f"Unavailable · {error}")
@@ -48,12 +49,12 @@ def sample_tab(root, session, overview):
         overview.report("Sample diff", "tuicr · local example of the final revision")
 
 
-def play(directory, interval):
+def play(directory, interval, session=None):
     root = directory / "worktree"
     root.mkdir()
     with Overview(directory) as overview:
         overview.report("Demo", "Simulated events · no GitHub writes")
-        session, _ = dashboard(root, overview, TEAM)
+        session, window, suffix = dashboard(root, overview, TEAM, session)
 
         def start(turn, revision):
             (directory / turn).mkdir()
@@ -74,7 +75,7 @@ def play(directory, interval):
             overview.activity(turn, "idle", "Checks passed · awaiting review")
 
         coder("Coder-0", "review_tally.py")
-        sample_tab(root, session, overview)
+        sample_tab(root, session, window, suffix, overview)
         for number in (1, 2):
             revision = f"Revision {number}"
             spec, quality = f"Spec-{number}", f"Quality-{number}"
@@ -102,15 +103,20 @@ def play(directory, interval):
         overview.report("Demo complete", "Simulated approvals · no PR created", "done")
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--interval", type=float, default=1.5, help="seconds per sample step")
-    args = parser.parse_args()
+    session_options(parser)
+    args = parser.parse_args(argv)
     if not 0 <= args.interval <= 60:
         parser.error("Choose an interval from 0 to 60 seconds")
+    try:
+        check_session(Path.cwd(), args.session)
+    except (OSError, RuntimeError, ValueError) as error:
+        parser.error(str(error))
     directory = Path(tempfile.mkdtemp(prefix="rex-review-demo-")).resolve()
     print(f"Simulated run {directory}", flush=True)
-    play(directory, args.interval)
+    play(directory, args.interval, args.session)
 
 
 if __name__ == "__main__":
