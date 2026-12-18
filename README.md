@@ -58,9 +58,10 @@ OpenCode return JSON by instruction. Invalid results stop the run.
 
 Try the layout from this repository with `python3 skills/rex-pr-loop/scripts/demo.py`.
 It opens a new Rex session and replays a simulated review without starting
-agents or contacting GitHub. The panes stay open for inspection.
+agents or contacting GitHub. With tuicr installed, the second tab shows
+a local **Sample diff**. The panes stay open for inspection.
 
-Keep the runner alive and watch **Overview**, the session's only tab.
+Keep the runner alive and watch **Overview**, the session's first tab.
 The top left pane shows the current round, commit, finding counts and PR links.
 The other three panes follow Coder, Spec and Quality across rounds.
 They show reported activity, elapsed time and time since the last event
@@ -77,11 +78,16 @@ The coder answers each open finding. Only its reviewer can request closure
 after checking the fix or explanation. Outdated threads still need a verdict.
 Unexpected edits, resolutions or outside replies in a managed thread stop the run.
 
-With [tuicr](https://github.com/agavra/tuicr) installed, run the **Review in Rex**
-command printed in Overview from a shell. It opens a floating PR view in the
-same window. Use `:reload` after a push, `:comments all` to include outdated
-and resolved threads, and `:q` to return to Overview. Follow the Overview
-links for PR-wide exchanges. The viewer is optional and never submits on launch.
+With [tuicr](https://github.com/agavra/tuicr) installed, the runner opens the
+draft in a second tab named **PR #N** without moving focus. The same tab stays
+open across rounds. Use `:reload` when you want the latest revision or comments,
+`:comments all` to include outdated and resolved threads, and `:q` to exit.
+Follow the Overview links for PR-wide exchanges.
+
+Closing the viewer leaves the review loop running. Use the **Reopen review**
+command printed in Overview to restore a closed tab. If tuicr fails at startup
+and Rex keeps the error tab, close that tab before retrying. The launcher
+never sends keystrokes or submits a review. The PR link works without tuicr.
 
 For the readable timeline use a role label. For process details or stderr,
 use the printed session ID and a turn label from Overview.

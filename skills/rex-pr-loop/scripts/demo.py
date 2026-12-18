@@ -7,10 +7,45 @@ import tempfile
 import time
 
 from overview import Overview
+from view import VIEW_ERRORS, new_tab
 from workers import dashboard
 
 
 TEAM = {"Coder": {"agent": "opencode"}, "Spec": {"agent": "codex"}, "Quality": {"agent": "claude"}}
+
+SAMPLE = """diff --git a/review_tally.py b/review_tally.py
+new file mode 100644
+--- /dev/null
++++ b/review_tally.py
+@@ -0,0 +1,6 @@
++import json
++import sys
++from collections import Counter
++
++counts = Counter(item["status"] for item in json.load(sys.stdin)["findings"].values())
++print(f"{counts['open']} open, {counts['resolved']} resolved")
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1 +1,4 @@
+ # Review tally
++
++With no findings the input is `{"findings": {}}`.
++Expected output is `0 open, 0 resolved`.
+"""
+
+
+def sample_tab(root, session, overview):
+    diff = root.parent / "sample.diff"
+    try:
+        diff.write_text(SAMPLE)
+        # --stdin consumes the patch and tuicr reads interactive keys from its TTY.
+        new_tab(root, session, "Sample diff", lambda viewer: [
+            "/bin/sh", "-c", 'exec "$1" --no-update-check --stdin < "$2"', "sample", viewer, str(diff)])
+    except VIEW_ERRORS as error:
+        overview.report("Sample diff", f"Unavailable · {error}")
+    else:
+        overview.report("Sample diff", "tuicr · local example of the final revision")
 
 
 def play(directory, interval):
@@ -18,7 +53,7 @@ def play(directory, interval):
     root.mkdir()
     with Overview(directory) as overview:
         overview.report("Demo", "Simulated events · no GitHub writes")
-        dashboard(root, overview, TEAM)
+        session, _ = dashboard(root, overview, TEAM)
 
         def start(turn, revision):
             (directory / turn).mkdir()
@@ -39,6 +74,7 @@ def play(directory, interval):
             overview.activity(turn, "idle", "Checks passed · awaiting review")
 
         coder("Coder-0", "review_tally.py")
+        sample_tab(root, session, overview)
         for number in (1, 2):
             revision = f"Revision {number}"
             spec, quality = f"Spec-{number}", f"Quality-{number}"

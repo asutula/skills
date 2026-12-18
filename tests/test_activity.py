@@ -15,12 +15,23 @@ from pane import Events, follow, footer
 
 
 class ActivityTest(unittest.TestCase):
-    def test_ACT_04_simulation(self):
-        with tempfile.TemporaryDirectory() as tmp, patch("demo.dashboard") as layout, \
+    def test_TAB_04_ACT_04_simulation(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("demo.dashboard", return_value=("session:123", "window:456")) as layout, \
+                patch("view.shutil.which", return_value="/bin/tuicr"), \
+                patch("view.command", return_value=b'{"window_id":"window:a","block_ids":["block:b"]}') as tab, \
                 patch("subprocess.run", side_effect=AssertionError("Unexpected external command")):
             root = Path(tmp)
             demo.play(root, 0)
             layout.assert_called_once()
+            tab.assert_called_once()
+            request = json.loads(tab.call_args.kwargs["data"])
+            self.assertEqual(request["window_label"], "Sample diff")
+            self.assertFalse(request["focus"])
+            argv = request["layout"]["block"]["options"]["command"]
+            self.assertIn("--stdin", argv[2])
+            self.assertIn("review_tally.py", Path(argv[-1]).read_text())
+            self.assertNotIn("pr", argv)
             self.assertEqual(len(list(root.glob("*/events.jsonl"))), 6)
             self.assertIn("no PR created", (root / "overview.jsonl").read_text())
 

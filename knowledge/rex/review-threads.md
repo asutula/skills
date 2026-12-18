@@ -3,7 +3,7 @@ type: Decision
 title: Track resolution for each agent finding
 description: "Where to keep line, range, file and PR-wide discussions and how to verify closure independently of tuicr."
 tags: [explanation, accepted]
-generated: { by: agent/codex, at: "2026-12-17T23:22:34Z" }
+generated: { by: agent/codex, at: "2026-12-18T01:09:14Z" }
 status: stable
 code_refs: [skills/rex-pr-loop/scripts/discussion.py, skills/rex-pr-loop/scripts/findings.py, skills/rex-pr-loop/scripts/view.py]
 sources:
@@ -26,7 +26,7 @@ The [two reviewers](agent-reviews.md) share a GitHub account. A role label ident
 
 ## Decision
 
-On 2026-12-17 the project owner chose visible GitHub review discussions, reviewer-controlled resolution and an optional tuicr view in Rex. Each code finding gets a native thread. PR-wide findings use a top-level comment with linked replies and the orchestrator records their status. Only the originating reviewer decides when a finding is resolved.[^owner]
+On 2026-12-17 the project owner chose visible GitHub review discussions, reviewer-controlled resolution and a separate Rex tab for tuicr. The tab opens with the draft and stays available across rounds. The developer controls reloads and submission. Each code finding gets a native thread. PR-wide findings use a top-level comment with linked replies and the orchestrator records their status. Only the originating reviewer decides when a finding is resolved.[^owner]
 
 ## Alternatives and consequences
 
