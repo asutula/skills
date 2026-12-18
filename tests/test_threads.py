@@ -89,6 +89,7 @@ class SampleTurns:
         self.change = "example"
         self.session = "session:123"
         self.window = "window:abc"
+        self.suffix = ""
         self.overview = self
         self.rows = []
         self.bad_answer = False
@@ -135,9 +136,18 @@ class ThreadTest(unittest.TestCase):
         self.hub = ThreadHub(self.root)
         self.turns = SampleTurns(self.root)
         self.output = io.StringIO()
+        self.viewer = "/bin/tuicr"
+        self.tabs = []
+
+    def open_tab(self, *args, data, timeout):
+        self.tabs.append((args, json.loads(data)))
+        if self.viewer == "unavailable":
+            raise RuntimeError("Rex unavailable")
+        return b'{"window_id":"window:de","block_ids":["block:fe"]}'
 
     def run_rounds(self):
-        with patch("review.check_plan"), patch("review.origin", return_value=(self.hub.remote, self.hub.repo)), \
+        with patch("view.command", side_effect=self.open_tab), patch("view.shutil.which", return_value=self.viewer), \
+                patch("review.check_plan"), patch("review.origin", return_value=(self.hub.remote, self.hub.repo)), \
                 patch("review.git", side_effect=self.hub.git), redirect_stdout(self.output), \
                 patch("review.commit", side_effect=lambda root, branch, old, *args: old + "+"):
             coordinate(self.turns, "branch", "start", self.hub, 3)
@@ -226,22 +236,50 @@ class ThreadTest(unittest.TestCase):
                 GitHub.graphql(self.hub, THREADS, id="PR9", after=None)
         self.assertEqual(json.loads(gh.call_args.kwargs["data"])["variables"], dict(id="PR9", after=None))
 
-    def test_THR_07_viewer(self):
+    def test_TAB_01_THR_07_viewer(self):
+        self.run_rounds()
+        self.assertEqual(len(self.tabs), 1)
+        args, payload = self.tabs[0]
+        self.assertEqual(args, (self.root.resolve(), "rex", "api", "call", "-s",
+                                "session:123", "session.new_window", "-"))
+        self.assertEqual(payload["window_label"], "PR #9")
+        self.assertIs(payload["focus"], False)
+        options = payload["layout"]["block"]["options"]
+        self.assertEqual(options["command"], ["/bin/tuicr", "--no-update-check", "pr", self.hub.url])
+        self.assertEqual(options["cwd"], str(self.root.resolve()))
+        self.assertIs(options["login"], False)
+        self.assertEqual(options["shell"], "none")
+
+    def test_TAB_02_reopen(self):
         from view import show
 
         self.run_rounds()
         path = self.root.parent
-        with patch("view.shutil.which", return_value="/bin/tuicr"), \
-                patch("view.command", return_value=b'{"block_ids":["review"]}') as rex:
-            self.assertEqual(show(path), "review")
-        self.assertEqual(rex.call_args.args, (self.root.resolve(), "rex", "api", "call", "-s",
-                                              "session:123", "session.new_layer", "-"))
-        payload = json.loads(rex.call_args.kwargs["data"])
-        self.assertEqual(payload["window_id"], "window:abc")
-        self.assertEqual(payload["layout"]["block"]["options"]["command"],
-                         ["/bin/tuicr", "--no-update-check", "pr", self.hub.url])
-        with patch("view.shutil.which", return_value=None), self.assertRaisesRegex(ValueError, "tuicr"):
-            show(path)
+        with patch("view.shutil.which", return_value=self.viewer), patch("view.command", side_effect=[
+                b'{"blocks":[{"block_id":"block:fe"}]}', b'{"blocks":[]}',
+                b'{"window_id":"window:be","block_ids":["block:ff"]}']) as rex:
+            self.assertEqual(show(path), "block:fe")
+            self.assertEqual(rex.call_count, 1)
+            self.assertEqual(show(path), "block:ff")
+            self.assertNotEqual(self.tabs[0][1]["idempotency_key"],
+                                json.loads(rex.call_args.kwargs["data"])["idempotency_key"])
+        self.assertEqual(json.loads((path / "view.json").read_text())["block"], "block:ff")
         (path / "view.json").write_text('{"session":"", "window":"", "url":"bad"}')
         with self.assertRaisesRegex(ValueError, "Invalid Rex target"):
             show(path)
+
+    def test_TAB_03_missing_tuicr(self):
+        self.viewer = None
+        self.run_rounds()
+        self.assertFalse(self.tabs)
+        self.assertEqual(self.hub.promotions, 1)
+        self.assertIn(("Pull request", self.hub.url), self.turns.rows)
+        self.assertTrue(any("Install tuicr" in row[1] for row in self.turns.rows))
+
+    def test_TAB_03_rex_error(self):
+        self.viewer = "unavailable"
+        self.run_rounds()
+        self.assertEqual(len(self.tabs), 1)
+        self.assertEqual(self.hub.promotions, 1)
+        self.assertIn("ready_for_human_review", self.output.getvalue())
+        self.assertTrue(any("Rex unavailable" in row[1] for row in self.turns.rows))

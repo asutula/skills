@@ -134,9 +134,9 @@ class GitHub:
         self.draft = False
 
 
-def run_loop(root, change, branch, head, github, rounds):
+def run_loop(root, change, branch, head, github, rounds, choices=None, session=None):
     with Overview(root.parent) as overview:
-        workers = Workers(root, change, overview)
+        workers = Workers(root, change, overview, choices, session)
         coordinate(workers, branch, head, github, rounds)
 
 
@@ -165,7 +165,7 @@ def coordinate(workers, branch, head, github, rounds):
     head, initial = code(0, head)
     github.open(branch, initial)
     report("Pull request", github.url)
-    offer(workers.root.parent, workers.session, workers.window, github.url, report)
+    offer(workers.root.parent, workers.session, workers.window, github.url, report, workers.suffix)
     for number in range(1, rounds + 1):
         github.verify(branch, head)
         report(f"Round {number} of {rounds}", f"Reviewing {head[:10]}")
