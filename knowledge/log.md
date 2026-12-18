@@ -1,3 +1,7 @@
+## 2026-12-18
+* **Update** [2026-12-18T00:56:27Z]: Updated concept `rex/worker-exits.md`. — Record role selection and verified worker signals across headless CLIs.
+* **Update** [2026-12-18T00:56:27Z]: Updated concept `rex/agent-reviews.md`. — Record role selection and verified worker signals across headless CLIs.
+
 ## 2026-12-17
 * **Creation** [2026-12-17T23:22:34Z]: Documented concept `rex/review-threads.md` (Track resolution for each agent finding). — Record the choice of GitHub threads and linked PR-wide replies.
 * **Creation** [2026-12-17T19:42:39Z]: Documented concept `rex/worker-exits.md` (Verify Rex worker exits). — Record local Rex worker exit and recovery observations.

@@ -3,7 +3,7 @@
 ## Delegate an OpenSpec change in Rex
 
 Use [rex-pr-loop](skills/rex-pr-loop/SKILL.md) from the target repository.
-The current agent coordinates a Codex coder, a spec reviewer and a code
+The current agent coordinates a coder, a spec reviewer and a code
 quality reviewer. The runner publishes a draft PR and agent discussions
 through your GitHub login. After all findings are resolved and
 [both agents sign off](knowledge/rex/agent-reviews.md) on the same commit,
@@ -23,20 +23,51 @@ python3 "$runner" add-export
 python3 "$runner" add-export --publish --rounds 4
 ```
 
-Preview is local. Live runs need Rex, Codex CLI, Git, Python 3.9+, OpenSpec
+Preview is local. Live runs need Rex, the selected agent CLIs, Git, Python 3.9+, OpenSpec
 with a local task list, and GitHub CLI authenticated for a github.com
 `origin` with push, draft PR and review thread access. Check the commits on HEAD before publishing.
 The new branch starts there and includes local edits under the named change.
 Commit any other work the plan depends on first. Use `--base BRANCH` to
 override the default target. Each live run opens a new Rex session and
-can consume up to three Codex turns per round.
+can consume up to three agent turns per round.
+
+### Choose a team
+
+All three roles default to Codex. With Python 3.11+, pass the same TOML file
+to preview and publication to override individual roles. The
+[example team](skills/rex-pr-loop/team.example.toml) uses an OpenCode coder,
+a Codex spec reviewer and a Claude Code quality reviewer. Each section accepts
+`agent` (`codex`, `opencode`, `claude` or `pi`) and an optional `model` in
+that CLI's syntax. Omit the model to inherit the installed agent's settings.
+
+```sh
+team=/path/to/skills/rex-pr-loop/team.example.toml
+python3 "$runner" add-export --team "$team"
+python3 "$runner" add-export --team "$team" --publish
+```
+
+Choose trusted CLIs and projects. Code, plans and discussion may go to
+each selected model provider. Codex uses its own workspace sandbox.
+Other coders can run commands with your account's access, subject to
+the CLI's permissions. Claude Code may need preconfigured permissions
+for tests. Other reviewers get the diff and file search and reading tools
+without shell access. OpenCode uses its 2.x permission format. Pi and
+OpenCode return JSON by instruction. Invalid results stop the run.
 
 ### Follow a run
 
+Try the layout from this repository with `python3 skills/rex-pr-loop/scripts/demo.py`.
+It opens a new Rex session and replays a simulated review without starting
+agents or contacting GitHub. The panes stay open for inspection.
+
 Keep the runner alive and watch **Overview**, the session's only tab.
-It shows the current round, commit, open and resolved counts and PR links. Each
-turn gets a detached Rex block and a fresh Codex context with the prior
-agent discussion. CI and unrelated human discussions stay outside the loop.
+The top left pane shows the current round, commit, finding counts and PR links.
+The other three panes follow Coder, Spec and Quality across rounds.
+They show reported activity, elapsed time and time since the last event
+after ten quiet seconds. Activity detail varies by CLI. Silence alone tells
+you nothing about completion. Each turn gets a detached Rex block and a
+fresh context with the prior agent discussion. CI and unrelated human
+discussions stay outside the loop.
 
 Each finding gets an ID such as `Quality-1-2` (the second quality finding
 in round 1). Single lines, ranges and files have GitHub review threads.
@@ -52,12 +83,15 @@ same window. Use `:reload` after a push, `:comments all` to include outdated
 and resolved threads, and `:q` to return to Overview. Follow the Overview
 links for PR-wide exchanges. The viewer is optional and never submits on launch.
 
-For raw output, use the printed session ID and a label from Overview.
+For the readable timeline use a role label. For process details or stderr,
+use the printed session ID and a turn label from Overview.
 `Coder-0` implements the plan. `Spec-1` and `Quality-1` review it.
 `Coder-1` responds if needed, then the next review is round 2.
 
 ```sh
 rex block ls -s SESSION_ID
+rex capture -s SESSION_ID -b Spec --trim --unwrap
+rex block call -s SESSION_ID -b Spec program_status
 rex capture -s SESSION_ID -b Spec-1 --trim --unwrap
 rex block call -s SESSION_ID -b Spec-1 process
 ```
@@ -66,7 +100,9 @@ The runner checks each worker's exit and structured result, then verifies
 the run's findings, both sign-off comments and the PR and remote commit before reporting
 **Ready**. If it stops, inspect the last milestone, GitHub and the run
 directory under `~/.local/state/rex-pr-loop/`. It contains `overview.jsonl`,
-the worktree and each turn's `block.json` and available results. A timed-out
+`panes.json`, the worktree and each turn's `block.json`, raw `events.jsonl`
+and available results. Keep these files private. They can contain code,
+prompts and sensitive tool output. A timed-out
 worker can still be running. A new invocation starts a new run.
 
 ## Start here

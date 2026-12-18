@@ -13,6 +13,12 @@ class Overview:
     def __init__(self, directory):
         self.path = directory / "overview.jsonl"
 
+    def activity(self, turn, state, text):
+        role = turn.split("-")[0]
+        record = [role, turn, state, text]
+        with self.path.with_name("activity.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(record) + "\n")
+
     def report(self, title, detail, state="working"):
         # One short record per milestone. Never pass terminal control sequences through.
         text = " ".join(str(detail).split())
@@ -20,6 +26,8 @@ class Overview:
         record = [datetime.now().strftime("%H:%M:%S"), state, title, text[:500]]
         with self.path.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(record) + "\n")
+        if state in ("done", "error"):
+            self.activity("*", state, "Run complete" if state == "done" else "Run stopped · see Overview")
 
     def __enter__(self):
         return self
@@ -29,11 +37,15 @@ class Overview:
             self.report("Stopped", str(error) or kind.__name__, "error")
 
 
+def status(state, text):
+    message = base64.b64encode(text.encode()).decode()
+    return f"\033]7501;state={state}:app=rex-pr-loop:msg={message}\033\\"
+
+
 def display(timestamp, state, title, detail):
-    message = base64.b64encode(f"{title} · {detail}".encode()).decode()
-    status = f"\033]7501;state={state}:app=rex-pr-loop:msg={message}\033\\"
+    report = status(state, f"{title} · {detail}")
     color = {"working": 36, "done": 32, "error": 31}[state]
-    print(f"{status}\033[2m{timestamp}\033[0m  \033[1;{color}m{title:<15}\033[0m  {detail}",
+    print(f"{report}\033[2m{timestamp}\033[0m  \033[1;{color}m{title:<15}\033[0m  {detail}",
           flush=True)
 
 

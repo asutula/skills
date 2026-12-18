@@ -11,6 +11,7 @@ from unittest.mock import call, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/rex-pr-loop/scripts"))
 from review import GitHub, run_loop
 from overview import follow
+from test_agents import response
 
 
 class FakeHub(GitHub):
@@ -124,6 +125,13 @@ class LoopTest(unittest.TestCase):
 
     def rex(self, cwd, *args, **kwargs):
         self.assertEqual(cwd, self.root)
+        if args[:2] == ("git", "rev-parse"):
+            return self.hub.pushes[-1].encode()
+        if args[:2] == ("git", "status"):
+            return b" M code" if self.failure == "dirty" and ("wait", "Spec-1") in self.log else b""
+        if args[:2] == ("git", "diff"):
+            self.assertIn("base...start+", args[4])
+            return b"example diff"
         self.assertEqual(args[0], "rex")
         if args[1] == "new":
             self.assertEqual(args[args.index("--window") + 1], "Overview")
@@ -132,8 +140,19 @@ class LoopTest(unittest.TestCase):
             if self.failure == "unidentified session":
                 return b'{"session_id":""}'
             self.session = "session-id"
-            return json.dumps(dict(session_id=self.session))
+            return json.dumps(dict(session_id=self.session, initial_windows=[
+                dict(window_id="window:abc", block_ids=["main"])]))
         self.assertEqual(args[args.index("-s") + 1], self.session)
+        if args[1:3] == ("block", "rename"):
+            self.assertEqual(args[-2:], ("main", "Overview"))
+            return b""
+        if args[1] == "split":
+            label = args[args.index("--label") + 1]
+            anchor = args[args.index("-b") + 1]
+            self.assertEqual(anchor, "Coder" if label == "Quality" else "main")
+            self.assertIn("--split=right" if label == "Coder" else "--split=below", args)
+            self.assertIn("--focus=false", args)
+            return json.dumps(dict(anchor_id=anchor, block_ids=[label]))
         if args[1] == "block":
             self.assertEqual(args[-3:], ("-b", "Coder-0", "process"))
             if self.failure == "timeout":
@@ -182,20 +201,45 @@ class LoopTest(unittest.TestCase):
             message = {"decision": "approve"}
         if self.failure == "blocked" and role == "Quality":
             message.update(decision="blocked", body="Need developer input")
-        (folder / "result.json").write_text(json.dumps(message))
+        agent = json.loads((folder / "agent.json").read_text())["agent"]
+        self.assertEqual(options["command"][-2], agent)
+        response(agent, folder, message)
         return json.dumps(dict(block_id=label))
 
-    def execute(self, rounds=2):
+    def execute(self, rounds=2, choices=None):
         def commit(root, branch, old, files, title):
             return old + "+" if files else old
 
-        with patch("workers.shutil.which", return_value="codex"), \
+        with patch("workers.shutil.which", side_effect=lambda tool: tool), \
                 patch("workers.subprocess.run", side_effect=self.rex_wait), \
                 patch("workers.command", side_effect=self.rex), patch("review.check_plan"), \
                 patch("review.origin", return_value=(self.hub.remote, self.hub.repo)), \
                 patch("review.git", side_effect=self.hub.git), \
                 patch("review.commit", side_effect=commit), redirect_stdout(self.output):
-            run_loop(self.root, "example", "branch", "start", self.hub, rounds)
+            run_loop(self.root, "example", "branch", "start", self.hub, rounds, choices)
+
+    def test_ACT_02_ACT_06_mixed_team(self):
+        self.execute(choices={"Coder": {"agent": "opencode"}, "Spec": {"agent": "codex"},
+                              "Quality": {"agent": "claude"}})
+        run = self.root.parent
+        panes = json.loads((run / "panes.json").read_text())["panes"]
+        self.assertEqual(set(panes), {"Coder", "Spec", "Quality", "Overview"})
+        self.assertEqual(len(list(run.glob("*/block.json"))), 6)
+        self.assertIn("example diff", (run / "Quality-2/prompt").read_text())
+        discussion = json.loads((run / "discussion.json").read_text())
+        finding = discussion["findings"]["Quality-1-1"]
+        self.assertEqual(finding["status"], "resolved")
+        self.assertEqual(len(finding["comments"]), 3)
+        for sign_off in discussion["approvals"][-2:]:
+            self.assertIn("start++", sign_off["body"])
+        self.assertIn("ready_for_human_review", self.output.getvalue())
+
+    def test_ACT_05_edited_review_checkout(self):
+        self.failure = "dirty"
+        with self.assertRaisesRegex(RuntimeError, "checkout changed"):
+            self.execute()
+        self.assertFalse(self.hub.comments)
+        self.assertTrue(self.hub.is_draft)
 
     def test_REX_03_fix_and_REX_05_handoff(self):
         self.execute()
@@ -462,4 +506,6 @@ class LoopTest(unittest.TestCase):
         self.failure = "blocked"
         with self.assertRaisesRegex(RuntimeError, "Quality blocked"):
             self.execute()
+        feed = (self.root.parent / "activity.jsonl").read_text()
+        self.assertIn('["Quality", "Quality-1", "blocked"', feed)
         self.assertNotIn("ready_for_human_review", self.output.getvalue())

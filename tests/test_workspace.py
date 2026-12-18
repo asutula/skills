@@ -151,6 +151,19 @@ class WorkspaceTest(unittest.TestCase):
         output = self.run_offline()
         self.assertEqual(json.loads(output[0])["github"], "owner/project")
 
+    @unittest.skipIf(sys.version_info < (3, 11), "TOML needs Python 3.11")
+    def test_ACT_01_preview_and_missing_tool(self):
+        git(self.root, "remote", "add", "origin", "https://github.com/owner/project.git")
+        path = self.root / "team.toml"
+        path.write_text('[coder]\nagent="pi"')
+        preview = json.loads(self.run_offline("--team", str(path))[0])
+        self.assertEqual(preview["team"]["Coder"], {"agent": "pi"})
+        with patch.object(Path, "cwd", return_value=self.root), patch("run.check_plan", return_value={}), \
+                patch("run.shutil.which", side_effect=lambda t: None if t == "pi" else t), \
+                patch("run.GitHub", side_effect=AssertionError("Unexpected publication")), \
+                patch("builtins.print"), self.assertRaisesRegex(ValueError, "Missing pi"):
+            run.main(["example", "--team", str(path), "--publish"])
+
     def test_REX_02_unavailable(self):
         for state in ("blocked", "all_done"):
             info = dict(state=state, changeDir=str(self.root / self.plan))

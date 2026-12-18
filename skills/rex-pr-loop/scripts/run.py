@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 
+from agents import team
 from workspace import changed, check_plan, git, prepare
 from review import GitHub, origin, run_loop
 
@@ -15,12 +16,14 @@ from review import GitHub, origin, run_loop
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("change")
+    parser.add_argument("--team", type=Path, help="TOML file selecting agents and models per role")
     parser.add_argument("--publish", action="store_true", help="run agents, push and post on GitHub")
     parser.add_argument("--base", help="override origin's default branch")
     parser.add_argument("--rounds", type=int, default=4, help="maximum review rounds (default 4)")
     args = parser.parse_args(argv)
     if args.rounds < 1:
         parser.error("--rounds must be positive")
+    choices = team(args.team)
     root = Path.cwd().resolve()
     if Path(git(root, "rev-parse", "--show-toplevel")).resolve() != root:
         parser.error("Run from the target repository root")
@@ -38,7 +41,7 @@ def main(argv=None):
     print(json.dumps(dict(change=args.change, root=str(root), head=start,
                           github=repo, progress=progress, excluded_edit_count=len(local - files),
                           base=args.base or "origin default", local_plan_edits=sorted(files),
-                          rounds=args.rounds), indent=2), flush=True)
+                          rounds=args.rounds, team=choices), indent=2), flush=True)
     if progress.get("complete") and local - files:
         print("Warning: completed tasks may depend on excluded edits. Verify them against HEAD.",
               flush=True)
@@ -46,7 +49,7 @@ def main(argv=None):
         print("Preview only. No workers started or GitHub writes made.")
         return
 
-    for tool in ("rex", "codex", "gh"):
+    for tool in ("rex", "gh", *sorted({choice["agent"] for choice in choices.values()})):
         if not shutil.which(tool):
             raise ValueError(f"Missing {tool}")
     github = GitHub(root, args.base)
@@ -58,7 +61,7 @@ def main(argv=None):
     print(f"Worktree {target} on {branch}", flush=True)
     prepare(root, target, branch, start, files)
     check_plan(target, args.change)
-    run_loop(target, args.change, branch, start, github, args.rounds)
+    run_loop(target, args.change, branch, start, github, args.rounds, choices)
 
 
 if __name__ == "__main__":

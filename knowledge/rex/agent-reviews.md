@@ -3,7 +3,7 @@ type: Decision
 title: Delegate OpenSpec work with agent sign-offs
 description: Why Rex uses an isolated checkout and two agent comments for human handoff.
 tags: [explanation, accepted]
-generated: { by: agent/codex, at: "2026-12-17T18:39:47Z" }
+generated: { by: agent/codex, at: "2026-12-18T00:56:27Z" }
 status: stable
 code_refs: [skills/rex-pr-loop/SKILL.md, skills/rex-pr-loop/scripts/review.py]
 sources:
@@ -23,7 +23,7 @@ GitHub prevents a pull request author from approving their own PR.[^github] Mult
 
 ## Decision
 
-On 2026-12-17 the project owner chose the current agent as orchestrator and Codex workers for implementation and two independent reviews. A new worktree includes the selected plan even when it has uncommitted edits. Both reviewers sign off in labeled PR comments on the latest commit. Human review follows.[^owner]
+On 2026-12-17 the project owner chose the current agent as orchestrator with separate coding, spec review and quality review roles. Each role defaults to Codex. The operator can select a different headless CLI and model per role. A new worktree includes the selected plan even when it has uncommitted edits. Both reviewers sign off in labeled PR comments on the latest commit. Human review follows.[^owner]
 
 ## Alternatives and consequences
 

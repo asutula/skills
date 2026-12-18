@@ -134,9 +134,9 @@ class GitHub:
         self.draft = False
 
 
-def run_loop(root, change, branch, head, github, rounds):
+def run_loop(root, change, branch, head, github, rounds, choices=None):
     with Overview(root.parent) as overview:
-        workers = Workers(root, change, overview)
+        workers = Workers(root, change, overview, choices)
         coordinate(workers, branch, head, github, rounds)
 
 

@@ -1,0 +1,10 @@
+# Pass this file explicitly with --team. Omitted roles use Codex.
+[coder]
+agent = "opencode"
+# model = "provider/model"
+
+[reviewers.spec]
+agent = "codex"
+
+[reviewers.quality]
+agent = "claude"  # Or "pi"
