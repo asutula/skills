@@ -1,10 +1,25 @@
-# Pass this file explicitly with --team. Omitted roles use Codex.
+# Copy this file and pass it with --team. Omitted roles use Codex.
+# Uncomment overrides supported by your model and account. Omitted fields
+# leave the choice to the CLI. Preview shows requests, including any overrides.
+
 [coder]
 agent = "opencode"
+# Set both fields to select a variant, or use provider/model#variant alone.
 # model = "provider/model"
+# reasoning = "high"
 
 [reviewers.spec]
 agent = "codex"
+# model = "gpt-5.4"
+# reasoning = "medium"  # Use a level supported by the selected model.
 
 [reviewers.quality]
-agent = "claude"  # Or "pi"
+agent = "claude"
+# model = "sonnet"
+# reasoning = "high"    # low, medium, high, xhigh, max
+
+# For Pi, replace the settings in one role with the following.
+# agent = "pi"
+# model = "provider/model"
+# reasoning = "low"     # off, minimal, low, medium, high, xhigh, max
+# Omit reasoning if the model already ends in a thinking level such as :low.

@@ -9,6 +9,39 @@ from workspace import worktree_env
 
 ROLES = ("Coder", "Spec", "Quality")
 AGENTS = ("codex", "claude", "opencode", "pi")
+LEVELS = {
+    "claude": ("low", "medium", "high", "xhigh", "max"),
+    "pi": ("off", "minimal", "low", "medium", "high", "xhigh", "max"),
+}
+
+
+def validate_choice(role, entry):
+    if not isinstance(entry, dict) or entry.get("agent") not in AGENTS:
+        raise ValueError(f"Invalid {role} agent. Choose one of {', '.join(AGENTS)}")
+    unknown = entry.keys() - {"agent", "model", "reasoning"}
+    if unknown:
+        raise ValueError(f"Unknown {role} setting {sorted(unknown)[0]!r}. Use agent, model or reasoning")
+    for key in ("model", "reasoning"):
+        if key in entry:
+            value = entry[key]
+            if (not isinstance(value, str) or not value or value.startswith("-")
+                    or not value.isprintable() or any(c.isspace() for c in value)):
+                raise ValueError(f"Invalid {role} {key}. Use a nonempty identifier without "
+                                 "spaces, control characters or a leading dash")
+    if "reasoning" not in entry:
+        return
+
+    agent, model, reasoning = entry["agent"], entry.get("model", ""), entry["reasoning"]
+    if agent in LEVELS and reasoning not in LEVELS[agent]:
+        raise ValueError(f"Invalid {role} reasoning for {agent}. Choose one of {', '.join(LEVELS[agent])}")
+    if agent == "pi" and ":" in model and model.rsplit(":", 1)[1] in LEVELS["pi"]:
+        raise ValueError(f"Set {role} reasoning once. Remove the Pi model suffix or the reasoning field")
+    if agent == "opencode":
+        if "#" in model or "#" in reasoning:
+            raise ValueError(f"Set {role} reasoning once. Use a plain variant name and remove #variant "
+                             "from the OpenCode model or omit the reasoning field")
+        if "/" not in model or not all(model.split("/")):
+            raise ValueError(f"{role} reasoning requires an explicit OpenCode model in provider/model form")
 
 
 def team(path=None):
@@ -27,13 +60,7 @@ def team(path=None):
     choices = {}
     for role in ROLES:
         entry = (data if role == "Coder" else reviewers).get(role.lower(), {"agent": "codex"})
-        if (not isinstance(entry, dict) or entry.keys() - {"agent", "model"}
-                or entry.get("agent") not in AGENTS):
-            raise ValueError(f"Invalid {role} configuration. Choose an agent from {AGENTS}")
-        model = entry.get("model")
-        if model is not None and (not isinstance(model, str) or not model or model.startswith("-")
-                                  or not model.isprintable() or any(c.isspace() for c in model)):
-            raise ValueError(f"Invalid {role} model")
+        validate_choice(role, entry)
         choices[role] = entry
     return choices
 
@@ -41,10 +68,22 @@ def team(path=None):
 def launch_args(folder, binary, mode, choice, env):
     """Build argv directly. The prompt goes through stdin, never shell interpolation."""
     agent = choice["agent"]
-    model = ["--model", choice["model"]] if "model" in choice else []
+    selection = ["--model", choice["model"]] if "model" in choice else []
+    if "reasoning" in choice:
+        level = choice["reasoning"]
+        if agent == "codex":
+            # The config override is parsed as TOML. Keep the value a string.
+            selection.extend(["-c", "model_reasoning_effort=" + json.dumps(level, ensure_ascii=False)])
+        elif agent == "claude":
+            selection.extend(["--effort", level])
+        elif agent == "pi":
+            selection.extend(["--thinking", level])
+        elif agent == "opencode":
+            # OpenCode 2.x uses --thinking for display and #variant for selection.
+            selection = ["--model", f"{choice['model']}#{level}"]
     review = mode == "read-only"
     if agent == "codex":
-        return [binary, "exec", "--ephemeral", "--json", "--sandbox", mode, *model,
+        return [binary, "exec", "--ephemeral", "--json", "--sandbox", mode, *selection,
                 "--output-schema", str(folder / "schema.json"),
                 "--output-last-message", str(folder / "result.json"), "-"]
     if agent == "claude":
@@ -54,13 +93,13 @@ def launch_args(folder, binary, mode, choice, env):
         return [binary, "-p", "--output-format", "stream-json", "--verbose",
                 "--include-partial-messages", "--no-session-persistence", "--strict-mcp-config",
                 "--permission-mode", "dontAsk", "--tools", tools, "--allowedTools", allowed,
-                "--json-schema", (folder / "schema.json").read_text(), *model]
+                "--json-schema", (folder / "schema.json").read_text(), *selection]
     if agent == "pi":
         tools = "read,grep,find,ls" if review else "read,grep,find,ls,bash,edit,write"
         return [binary, "--mode", "json", "--no-session", "--no-extensions", "--no-mcp",
-                "--tools", tools, *model]
+                "--tools", tools, *selection]
     if agent == "opencode":
-        args = [binary, "run", "--standalone", "--format", "json", "--archived", *model]
+        args = [binary, "run", "--standalone", "--format", "json", "--archived", *selection]
         if review:
             # OpenCode 2.x. A named primary agent avoids inheriting build's tool grants.
             rules = [dict(action="*", resource="*", effect="deny")]

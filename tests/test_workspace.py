@@ -115,12 +115,14 @@ class WorkspaceTest(unittest.TestCase):
     def run_offline(self, *args, complete=0):
         with patch.object(Path, "cwd", return_value=self.root), \
                 patch("workspace.check_plan", return_value={"progress": {"complete": complete}, "tasks": []}), \
-                patch("run.shutil.which", return_value="installed"), \
+                patch("run.shutil.which", return_value="installed") as lookup, \
                 patch("run.GitHub", side_effect=AssertionError("Unexpected GitHub access")), \
                 patch("run.prepare", side_effect=AssertionError("Unexpected worktree")), \
                 patch("run.run_loop", side_effect=AssertionError("Unexpected workers")), \
                 patch("builtins.print") as output:
             run.main(["example", *args])
+            if "--publish" not in args:
+                lookup.assert_not_called()
         return [call.args[0] for call in output.call_args_list]
 
     def assert_publication_unavailable(self, error, reason):
@@ -176,6 +178,59 @@ class WorkspaceTest(unittest.TestCase):
                          ("--session", SESSION, "--new-session")]:
                 with self.assertRaises(SystemExit):
                     self.run_offline("--publish", *args)
+
+    @unittest.skipIf(sys.version_info < (3, 11), "TOML needs Python 3.11")
+    def test_TEAM_01_TEAM_02_offline_selections(self):
+        git(self.root, "remote", "add", "origin", "https://github.com/owner/project.git")
+        path = self.root / "team.toml"
+        self.assertEqual(json.loads(self.run_offline()[0])["team"],
+                         {role: {"agent": "codex"} for role in ("Coder", "Spec", "Quality")})
+        path.write_text('[coder]\nagent="codex"\nmodel="example"\nreasoning="high"\n'
+                        '[reviewers.spec]\nagent="codex"\nreasoning="medium"\n'
+                        '[reviewers.quality]\nagent="claude"\nmodel="sonnet"\n')
+        with patch("run.check_session", side_effect=AssertionError("Unexpected Rex access")):
+            preview = json.loads(self.run_offline("--team", str(path))[0])
+        self.assertEqual(preview["team"], {
+            "Coder": {"agent": "codex", "model": "example", "reasoning": "high"},
+            "Spec": {"agent": "codex", "reasoning": "medium"},
+            "Quality": {"agent": "claude", "model": "sonnet"},
+        })
+        path.write_text('[coder]\nagent="opencode"\nmodel="provider/model#custom"\n'
+                        '[reviewers.spec]\nagent="pi"\nmodel="name:high"')
+        self.assertEqual(json.loads(self.run_offline("--team", str(path))[0])["team"], {
+            "Coder": {"agent": "opencode", "model": "provider/model#custom"},
+            "Spec": {"agent": "pi", "model": "name:high"},
+            "Quality": {"agent": "codex"},
+        })
+
+    @unittest.skipIf(sys.version_info < (3, 11), "TOML needs Python 3.11")
+    def test_TEAM_03_TEAM_04_reject_before_side_effects(self):
+        path = self.root / "team.toml"
+        invalid = [
+            ('[coder]\nreasoning="high"', "Coder agent"),
+            ('[reviewers.spec]\nagent="pi"\neffort="high"', "Spec setting .*effort"),
+            ('[reviewers.spec]\nagent="codex"\nmodel="-x"', "Spec model"),
+            ('[coder]\nagent="claude"\nreasoning="off"', "Coder reasoning.*claude"),
+            ('[reviewers.quality]\nagent="pi"\nreasoning="auto"', "Quality reasoning.*pi"),
+            ('[coder]\nagent="opencode"\nreasoning="high"', "Coder reasoning.*provider/model"),
+            ('[coder]\nagent="opencode"\nmodel="provider/id"\nreasoning="x#y"', "Coder reasoning.*#variant"),
+        ]
+        for value in (True, 1, [], "", " ", "hi gh", "\t", "a\nb", "a\x00b", "--auto", "-c"):
+            invalid.append(('[reviewers.quality]\nagent="codex"\nreasoning=' + json.dumps(value),
+                            "Quality reasoning"))
+        for model in ("id", "/id", "provider/", "p//m", "p/id#low"):
+            invalid.append((f'[reviewers.spec]\nagent="opencode"\nmodel="{model}"\nreasoning="high"',
+                            "Spec reasoning.*(provider/model|#variant)"))
+        for suffix in ("off", "high", "max"):
+            invalid.append((f'[coder]\nagent="pi"\nmodel="provider/m:{suffix}"\nreasoning="high"',
+                            "Coder reasoning.*suffix"))
+        with patch("run.git", side_effect=AssertionError("Unexpected preflight")), \
+                patch("run.check_session", side_effect=AssertionError("Unexpected Rex access")):
+            for config, reason in invalid:
+                path.write_text(config)
+                for flags in ((), ("--publish",)):
+                    with self.subTest(config=config, flags=flags), self.assertRaisesRegex(ValueError, reason):
+                        self.run_offline("--team", str(path), *flags)
 
     @unittest.skipIf(sys.version_info < (3, 11), "TOML needs Python 3.11")
     def test_ACT_01_preview_and_missing_tool(self):

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/rex-pr-loop/scripts"))
-from agents import AGENTS, final_result, launch_args, team
+from agents import AGENTS, final_result, launch_args, team, validate_choice
 from workers import result, schema
 
 
@@ -68,6 +68,49 @@ class AgentTest(unittest.TestCase):
                 tools = args[args.index("--tools") + 1].lower().split(",")
                 self.assertIn("read", tools)
                 self.assertFalse(set(tools) & {"bash", "edit", "write"})
+
+    def test_TEAM_02_TEAM_05_native_arguments(self):
+        (self.root / "schema.json").write_text("{}")
+        cases = [
+            ("codex", "example", "high", ["--model", "example", "-c", 'model_reasoning_effort="high"']),
+            ("codex", None, "custom-mode", ["-c", 'model_reasoning_effort="custom-mode"']),
+            ("claude", "sonnet", "xhigh", ["--model", "sonnet", "--effort", "xhigh"]),
+            ("claude", None, "max", ["--effort", "max"]),
+            ("pi", "vendor/id:v2", "off", ["--model", "vendor/id:v2", "--thinking", "off"]),
+            ("pi", None, "minimal", ["--thinking", "minimal"]),
+            ("opencode", "provider/org/id", "deep-v2", ["--model", "provider/org/id#deep-v2"]),
+            ("pi", "vendor/id:high", None, ["--model", "vendor/id:high"]),
+            ("opencode", "provider/id#low", None, ["--model", "provider/id#low"]),
+        ]
+        for mode in ("workspace-write", "read-only"):
+            for agent, model, level, expected in cases:
+                with self.subTest(mode=mode, agent=agent, model=model, level=level):
+                    defaults = {}
+                    base = launch_args(self.root, agent, mode, {"agent": agent}, defaults)
+                    for flag in ("--model", "-c", "--effort", "--thinking"):
+                        self.assertNotIn(flag, base)
+                    choice = dict(agent=agent)
+                    if model:
+                        choice["model"] = model
+                    if level:
+                        choice["reasoning"] = level
+                    validate_choice("Example", choice)
+                    env = {}
+                    args = launch_args(self.root, agent, mode, choice.copy(), env)
+                    # All unrelated launch flags and permission settings must stay identical.
+                    end = {"codex": "--output-schema", "opencode": "--agent"}.get(agent)
+                    pos = base.index(end) if end in base else len(base)
+                    self.assertEqual(args, base[:pos] + expected + base[pos:])
+                    self.assertEqual(env, defaults)
+
+    @unittest.skipIf(sys.version_info < (3, 11), "TOML needs Python 3.11")
+    def test_TEAM_05_codex_config_is_a_string(self):
+        import tomllib
+        for level in ("true", "123", "custom-mode", 'a"b\\c'):
+            choice = dict(agent="codex", reasoning=level)
+            validate_choice("Coder", choice)
+            args = launch_args(self.root, "codex", "workspace-write", choice, {})
+            self.assertEqual(tomllib.loads(args[args.index("-c") + 1]), {"model_reasoning_effort": level})
 
     def test_ACT_05_final_records(self):
         for agent in AGENTS:

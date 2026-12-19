@@ -17,7 +17,8 @@ from review import GitHub, origin, run_loop
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("change")
-    parser.add_argument("--team", type=Path, help="TOML file selecting agents and models per role")
+    parser.add_argument("--team", type=Path,
+                        help="TOML file selecting each role's agent, optional model and reasoning level")
     parser.add_argument("--publish", action="store_true", help="run agents, push and post on GitHub")
     parser.add_argument("--base", help="override origin's default branch")
     parser.add_argument("--rounds", type=int, default=4, help="maximum review rounds (default 4)")

@@ -81,9 +81,36 @@ the worktree. Use `--new-session` or omit both options for a dedicated session.
 All three roles default to Codex. With Python 3.11+, pass the same TOML file
 to preview and publication to override individual roles. The
 [example team](skills/rex-pr-loop/team.example.toml) uses an OpenCode coder,
-a Codex spec reviewer and a Claude Code quality reviewer. Each section accepts
-`agent` (`codex`, `opencode`, `claude` or `pi`) and an optional `model` in
-that CLI's syntax. Omit the model to inherit the installed agent's settings.
+a Codex spec reviewer and a Claude Code quality reviewer. Each declared role
+needs an `agent`. The runner sends overrides only for fields you set.
+For example, two roles can use the same model at different reasoning levels.
+
+```toml
+[coder]
+agent = "codex"
+model = "gpt-5.4"
+reasoning = "high"
+
+[reviewers.spec]
+agent = "codex"
+model = "gpt-5.4"
+reasoning = "medium"
+
+[reviewers.quality]
+agent = "claude"
+model = "sonnet"
+```
+
+| Agent | What to put in `reasoning` |
+| --- | --- |
+| `codex` | A model-supported [reasoning effort](https://developers.openai.com/codex/config-reference/), such as `high`. |
+| `claude` | `low`, `medium`, `high`, `xhigh` or `max`, subject to [model and account limits](https://code.claude.com/docs/en/model-config). |
+| `pi` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. Omit the field when using an inline level such as `sonnet:high`. |
+| `opencode` | A variant name for an explicit `model = "provider/model"`. For an inline `provider/model#variant`, omit `reasoning`. |
+
+The offline preview shows the requested settings. Each CLI resolves omitted
+fields and may limit effort or reject an unsupported combination. The runner
+keeps the same choices across review rounds and stops on a reported failure.
 
 ```sh
 team=/path/to/skills/rex-pr-loop/team.example.toml

@@ -12,7 +12,11 @@ Prefer the orchestrator's Rex session. Pass the same destination to preview and 
 
 For a visual demo only, run `python3 /path/to/rex-pr-loop/scripts/demo.py --session SESSION_ID` or substitute `--new-session`. The demo simulates activity and opens a local **Sample diff** tab when tuicr is installed. It makes no agent or GitHub calls.
 
-Use Codex by default. To select agents, supply the same explicit `--team PATH` in preview and publication (Python 3.11+). See [team.example.toml](team.example.toml). Each role takes `agent` (codex, claude, opencode or pi) and an optional CLI-specific `model`. Unspecified roles use Codex. Review provider selections in the preview and stay within the developer's authorization. Never switch providers automatically.
+Use Codex by default. Supply the same explicit `--team PATH` in preview and publication (Python 3.11+). In [team.example.toml](team.example.toml), each declared role needs `agent` and can request `model` and `reasoning`. For example, a `[reviewers.spec]` role with `agent = "codex"` can request `reasoning = "high"` while leaving the model to Codex. Omitted roles use Codex without overrides.
+
+Use native levels for each CLI. Codex accepts model-specific effort names. Claude Code accepts `low`, `medium`, `high`, `xhigh` and `max`. Pi also accepts `off` and `minimal`. Omit `reasoning` if a Pi model already specifies a thinking suffix. OpenCode needs an explicit `provider/model` for a separate variant in `reasoning`. An inline `#variant` works by itself.
+
+Confirm the requested settings in the offline preview. Providers can cap effort or reject combinations. Stay within the developer's authorization. Stop on rejection and report the failed role. Never switch providers, change levels or retry with defaults automatically.
 
 Agent permissions differ. Codex uses workspace-write for coding and read-only for review. Other reviewers receive a diff and file inspection tools without shell access. OpenCode needs the 2.x CLI. Non-Codex coders may have shell access as the local user. Use only trusted agent settings and projects. Claude Code needs existing permissions for shell checks. Stop on blocked or invalid output.
 

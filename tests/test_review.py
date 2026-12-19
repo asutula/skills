@@ -9,6 +9,8 @@ import unittest
 from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/rex-pr-loop/scripts"))
+import agents
+import run
 from review import GitHub, run_loop
 from hosted_ci import CHECKS
 from overview import follow
@@ -109,6 +111,7 @@ class LoopTest(unittest.TestCase):
         self.root.mkdir()
         self.hub = FakeHub(self.root)
         self.log = []
+        self.launches = {}
         self.output = io.StringIO()
         self.fix = True
         self.failure = None
@@ -223,6 +226,15 @@ class LoopTest(unittest.TestCase):
             message.update(decision="blocked", body="Need developer input")
         agent = json.loads((folder / "agent.json").read_text())["agent"]
         self.assertEqual(options["command"][-2], agent)
+        # Exercise the real detached launcher up to the process boundary.
+        with patch.object(Path, "cwd", return_value=cwd), patch("agents.os") as process:
+            agents.execute(folder, *options["command"][-2:])
+            process.execve.assert_called_once()
+            self.launches[label] = process.execve.call_args.args[1]
+        if self.failure == "selection" and label == "Quality-1":
+            event = {"type": "error", "message": "The requested effort is unavailable for this model"}
+            (folder / "events.jsonl").write_text(json.dumps(event) + "\n")
+            return json.dumps(dict(block_id=self.block_prefix + label))
         response(agent, folder, message)
         return json.dumps(dict(block_id=self.block_prefix + label))
 
@@ -285,6 +297,51 @@ class LoopTest(unittest.TestCase):
             self.execute()
         self.assertFalse(self.hub.comments)
         self.assertTrue(self.hub.is_draft)
+
+    @unittest.skipIf(sys.version_info < (3, 11), "TOML needs Python 3.11")
+    def test_TEAM_06_preview_matches_each_turn(self):
+        path = self.root.parent / "team.toml"
+        path.write_text('[coder]\nagent="codex"\nmodel="example"\nreasoning="high"\n'
+                        '[reviewers.spec]\nagent="codex"\nmodel="example"\nreasoning="medium"\n'
+                        '[reviewers.quality]\nagent="opencode"\nmodel="vendor/id"\nreasoning="deep-v2"\n')
+        with patch.object(Path, "cwd", return_value=self.root), \
+                patch("run.git", side_effect=[str(self.root), "start"]), patch("run.changed", return_value=set()), \
+                patch("run.origin", return_value=(self.hub.remote, self.hub.repo)), \
+                patch("workspace.check_plan", return_value=plan()), patch("builtins.print") as output:
+            run.main(["example", "--team", str(path)])
+        preview = json.loads(output.call_args_list[0].args[0])["team"]
+        self.execute(choices=agents.team(path))
+        self.assertEqual(json.loads((self.root.parent / "panes.json").read_text())["team"], preview)
+        self.assertEqual(set(self.launches), {"Coder-0", "Coder-1", "Spec-1", "Spec-2", "Quality-1", "Quality-2"})
+        for label, args in self.launches.items():
+            role = label.split("-")[0]
+            choice = preview[role]
+            self.assertEqual(json.loads((self.root.parent / label / "agent.json").read_text()), choice)
+            self.assertEqual(args[0], choice["agent"])
+            model = args[args.index("--model") + 1]
+            if role == "Quality":
+                self.assertEqual(model, "vendor/id#deep-v2")
+                self.assertEqual(args[-2:], ["--agent", "rex-review"])
+            else:
+                self.assertEqual(model, "example")
+                self.assertEqual(args[args.index("-c") + 1], f'model_reasoning_effort="{choice["reasoning"]}"')
+                self.assertEqual(args[args.index("--sandbox") + 1],
+                                 "read-only" if role == "Spec" else "workspace-write")
+        self.assertIn("ready_for_human_review", self.output.getvalue())
+
+    def test_TEAM_07_rejected_selection_stops_review(self):
+        self.failure = "selection"
+        choices = agents.team()
+        choices["Quality"].update(model="example", reasoning="high")
+        with self.assertRaisesRegex(RuntimeError, "Quality-1.*codex reported error"):
+            self.execute(choices=choices)
+        self.assertIn('model_reasoning_effort="high"', self.launches["Quality-1"])
+        self.assertEqual([label for action, label in self.log if action == "start"],
+                         ["Coder-0", "Spec-1", "Quality-1"])
+        self.assertEqual(len(self.hub.pushes), 1)
+        self.assertFalse(self.hub.comments)
+        self.assertTrue(self.hub.is_draft)
+        self.assertNotIn("ready_for_human_review", self.output.getvalue())
 
     def test_REX_03_fix_and_REX_05_handoff(self):
         self.execute()
