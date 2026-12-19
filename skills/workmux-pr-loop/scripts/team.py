@@ -1,0 +1,128 @@
+"""Keep three interactive workmux conversations in one dedicated Rex session."""
+
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import time
+
+
+REVIEWERS = {
+    "behavior": "Trace the requested behavior end to end. Look for omissions and surprising user outcomes.",
+    "failure": "Try to break the implementation. Check boundaries, regressions, error paths and test gaps.",
+}
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def run(*args, cwd=None, data=None, env=None, timeout=120):
+    result = subprocess.run(args, cwd=cwd, env=env, input=data or "", text=True,
+                            capture_output=True, timeout=timeout)
+    if result.returncode:
+        raise RuntimeError(f"{args[:2]} failed ({result.returncode}). "
+                           f"{result.stderr.strip() or result.stdout.strip()}")
+    return result.stdout.strip()
+
+
+def note(directory, message):
+    line = time.strftime("%H:%M:%S  ") + message
+    print(line, flush=True)
+    with (directory / "progress").open("a") as log:
+        print(line, file=log)
+
+
+def dashboard(directory, name):
+    # A fresh session gives workmux a known backend anchor even from a background caller.
+    note(directory, f"{name}   •   workmux PR loop")
+    server = json.loads(run("rex", "server", "status", "--json"))["endpoint"]
+    require(server.startswith("unix:"), "Use a local Rex Unix socket")
+    rex = ["rex", "-S", server]
+    receipt = json.loads(run(*rex, "new", name, "--window", "Team", "--json",
+                             "-c", os.getcwd(), "--shell=none", "--env", "PATH",
+                             "--", shutil.which("workmux"), "dashboard", "--session"))
+    session = receipt["session_id"]
+    anchor = receipt["initial_windows"][0]["block_ids"][0]
+    print(f"Rex session {session}", flush=True)
+    run(*rex, "split", "-s", session, "-b", anchor, "--split=below", "--ratio", "24",
+        "--label", "PR progress", "--focus=false", "--shell=none", "--", "tail", "-n", "50",
+        "-f", str(directory / "progress"))
+    command = shlex.quote(shutil.which("codex")) + " --sandbox workspace-write"
+    (directory / "layout.yaml").write_text(
+        f"agent: {json.dumps(command)}\npanes:\n  - command: <agent>\n")
+    return dict(server=server, session=session, anchor=anchor, members={})
+
+
+def mux(team, *args):
+    env = dict(os.environ, REX_SERVER=team["server"], REX_BLOCK=team["anchor"])
+    for key in ("TMUX", "TMUX_PANE", "ZELLIJ", "KITTY_WINDOW_ID", "WEZTERM_PANE"):
+        env.pop(key, None)
+    return run("workmux", *args, env=env)
+
+
+def blocks(team):
+    snapshot = json.loads(run("rex", "-S", team["server"], "window", "ls",
+                              "-s", team["session"], "--json"))
+    ids = {block["block_id"] for window in snapshot["windows"]
+           for layer in window["layers"] for block in layer["blocks"]}
+    require(snapshot["session_id"] == team["session"] and team["anchor"] in ids,
+            "Rex Team tab is missing")
+    return ids
+
+
+def activity(team):
+    ids = blocks(team)
+    report = json.loads(mux(team, "status", "--json"))
+    require(report["context"]["backend"] == "rex", "workmux did not select Rex")
+    states = {}
+    for role, member in team["members"].items():
+        agents = [a for a in report["agents"] if a["pane_id"] in ids
+                  and a["pane_id"] == member["pane"] and a["branch"] == member["branch"]
+                  and Path(a["workdir"]).resolve() == Path(member["path"])]
+        states[role] = agents[0]["status"] if len(agents) == 1 else "untracked"
+    return states
+
+
+def dispatch(directory, state, role, brief):
+    team = state["team"]
+    stage = state["stage"]
+    filename = directory / f"{stage}-{role}.md"
+    filename.write_text(brief)
+    prompt = f"Read the assignment at {filename} and complete it now. Report any blocker."
+    member = team["members"].get(role)
+    if member is None:
+        branch = role + "-" + directory.name
+        before = blocks(team)
+        options = ["--mode", "window", "--background", "--config",
+                   str(directory / "layout.yaml"), "--prompt", prompt]
+        if role == "coder" and "proposal" in state:
+            require(Path(mux(team, "path", branch)).resolve() == Path(state["coder_path"]),
+                    "Workmux lost the prepared proposal worktree")
+            mux(team, "open", branch, *options)
+        else:
+            mux(team, "add", branch, "--name", branch, "--base", state["head"],
+                "--local", "--no-hooks", "--no-file-ops", *options)
+        new = blocks(team) - before
+        require(len(new) == 1, f"Inspect Rex tabs for {branch}. Expected one new pane")
+        path = Path(mux(team, "path", branch)).resolve()
+        member = dict(branch=branch, path=str(path), pane=new.pop())
+        team["members"][role] = member
+        require(run("git", "branch", "--show-current", cwd=path) == branch,
+                f"Wrong worktree for {role}")
+    else:
+        require(activity(team)[role] == "done", f"{role} is not idle. Inspect Rex")
+        if role in REVIEWERS:
+            path = member["path"]
+            require(not run("git", "status", "--porcelain", cwd=path)
+                    and run("git", "branch", "--show-current", cwd=path) == member["branch"],
+                    f"Inspect modified reviewer worktree {path}")
+            run("git", "merge", "--ff-only", state["head"], cwd=path)
+            require(run("git", "rev-parse", "HEAD", cwd=path) == state["head"],
+                    "Reviewer checkout differs from PR")
+        mux(team, "send", member["pane"], "--wait", "--until", "working,done,waiting",
+            "--timeout", "30", prompt)
+    note(directory, f"{stage}   {role}   →   {state['head'][:10]}")

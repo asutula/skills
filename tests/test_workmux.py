@@ -1,0 +1,548 @@
+"""Workmux PR loop scenarios with local Git and simulated workmux/GitHub."""
+
+import contextlib
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/workmux-pr-loop/scripts"))
+import checks
+import loop
+import plan
+import pull
+import team
+sys.path.pop(0)
+
+
+class LoopFixture(unittest.TestCase):
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+        self.folder = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        self.root = self.folder / "source"
+        self.remote = str(self.folder / "remote.git")
+        team.run("git", "init", "-q", "-b", "main", self.root)
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.org")
+        self.git("config", "commit.gpgsign", "false")
+        with (self.root / ".git/info/exclude").open("a") as exclude:
+            print(".workmux/", file=exclude)
+        self.git("commit", "-qm", "base", "--allow-empty")
+        self.git("clone", "--bare", ".", self.remote)
+        self.git("remote", "add", "origin", self.remote)
+        self.base = self.git("rev-parse", "HEAD")
+        self.state = dict(repo="test/export", remote=self.remote, head=self.base, base="main",
+                          base_sha=self.base, team=dict(members={}), stage="code-1",
+                          requests=[], prompt="Export {{csv}}\nInclude empty exports")
+        self.members = self.state["team"]["members"]
+        self.draft = True
+        self.posts = []
+        self.answers = []
+        self.turns = []
+        self.head_override = None
+        self.checks = []
+        self.checked_heads = []
+        stack.enter_context(patch.object(checks, "run", self.graphql))
+        stack.enter_context(patch.object(pull, "origin", return_value=(self.remote, "test/export")))
+        stack.enter_context(patch.object(pull, "api", self.api))
+        stack.enter_context(patch.object(pull, "run", self.command))
+        stack.enter_context(patch.object(loop, "run", self.command))
+        stack.enter_context(patch.object(loop, "dispatch", self.dispatch))
+        stack.enter_context(patch.object(loop, "activity", lambda _: dict.fromkeys(self.members, "done")))
+
+    def graphql(self, *args, data):
+        self.assertIn("graphql", args)
+        variables = json.loads(data)["variables"]
+        self.assertEqual((variables["owner"], variables["repo"]), ("test", "export"))
+        head = variables["head"]
+        self.checked_heads.append(head)
+        # One item per page to exercise later-page failures.
+        start = int(variables.get("after", 0))
+        more = start + 1 < len(self.checks)
+        page = dict(nodes=self.checks[start:start + 1], totalCount=len(self.checks),
+                    pageInfo=dict(hasNextPage=more, endCursor=str(start + 1)))
+        commit = dict(oid=head, statusCheckRollup=dict(contexts=page) if self.checks else None)
+        return json.dumps(dict(data=dict(repository=dict(object=commit))))
+
+    def approve(self):
+        for role in team.REVIEWERS:
+            self.write(role, verdict="approve", comments=[])
+        self.advance()
+
+    def git(self, *args, cwd=None):
+        return team.run("git", *args, cwd=cwd or self.root)
+
+    def command(self, program, *args, **kw):
+        if program == "git":
+            return self.git(*args, **kw)
+        self.assertEqual((program, *args[:2]), ("gh", "pr", "ready"))
+        self.draft = False
+
+    def dispatch(self, directory, state, role, brief):
+        self.turns.append((role, state["head"], brief))
+        if role not in self.members:
+            path = self.folder / role
+            self.git("worktree", "add", "-b", role, path, state["head"])
+            self.members[role] = dict(branch=role, path=str(path), pane=role)
+            (path / ".workmux").mkdir()
+        elif role != "coder":
+            self.git("merge", "--ff-only", state["head"], cwd=self.folder / role)
+
+    def api(self, repo, path, **kwargs):
+        if path == "/pulls":
+            self.assertTrue(kwargs["draft"])
+            return dict(number=9, html_url="https://github.com/test/export/pull/9")
+        if path == "/pulls/9":
+            branch = self.members["coder"]["branch"]
+            head = self.head_override or self.git("rev-parse", branch, cwd=self.remote)
+            return dict(state="open", draft=self.draft, base=dict(ref="main", sha=self.base),
+                        head=dict(repo=dict(full_name=repo), ref=branch, sha=head))
+        if path == "/pulls/9/reviews":
+            self.assertEqual(kwargs["event"], "COMMENT")
+            index = len(self.posts)
+            post = dict(kwargs, id=index, state="COMMENTED", html_url=f"review-{index}")
+            self.posts.append(post)
+            return post
+        if path.endswith("/replies"):
+            self.assertEqual(path, "/pulls/9/comments/77/replies")
+            self.answers.append(kwargs["body"])
+            return dict(in_reply_to_id=77, html_url="reply")
+        index = int(path.split("/")[4])
+        if path.endswith("/comments?per_page=100"):
+            return [dict(id=77, html_url="finding", path=c["path"], body=c["body"])
+                    for c in self.posts[index]["comments"]]
+        return self.posts[index]
+
+    def write(self, role, **fields):
+        target = self.folder / role / ".workmux" / (self.state["stage"] + ".json")
+        target.write_text(json.dumps(dict(body="Verified", head=self.state["head"]) | fields))
+
+    def code(self, content, **replies):
+        self.write("coder", title="Export CSV", replies=replies)
+        path = self.folder / "coder"
+        (path / "csv.txt").write_text(content)
+        self.git("add", "csv.txt", cwd=path)
+        self.git("commit", "-qm", "export", cwd=path)
+        self.advance()
+
+    def advance(self):
+        loop.advance(self.folder, self.state, self.state["stage"])
+
+    def request_fix(self):
+        self.write("behavior", verdict="approve", comments=[])
+        self.write("failure", verdict="request_changes", comments=[
+            dict(path="csv.txt", line=1, side="RIGHT", body="Include header")])
+        self.advance()
+
+
+class WorkmuxLoop(LoopFixture):
+    def setUp(self):
+        super().setUp()
+        loop.launch(self.folder, self.state)
+
+    def test_WMX_01_02_03_retry_and_handoff(self):
+        self.assertEqual([r for r, _, _ in self.turns], ["coder"])
+        self.assertIn(json.dumps(self.state["prompt"]), self.turns[0][2])
+        self.code("empty")
+        self.assertEqual(set(self.members), {"coder", "behavior", "failure"})
+        first = self.state["head"]
+        self.request_fix()
+        self.assertTrue(self.draft)
+        self.assertIn("Include header", self.turns[-1][2])
+        self.code("header", **{"77": "Added header"})
+        self.assertIn("Added header", self.answers[0])
+        self.assertIn("Added header", self.turns[-1][2])
+        last = self.state["head"]
+        self.assertNotEqual(first, last)
+        self.assertEqual([(r, h) for r, h, _ in self.turns[-2:]],
+                         [("behavior", last), ("failure", last)])
+        for role in team.REVIEWERS:
+            self.write(role, verdict="approve", comments=[])
+        self.advance()
+        self.assertEqual([p["commit_id"] for p in self.posts], [first, first, last, last])
+        self.assertEqual(self.state["approvals"], {"behavior": "review-2", "failure": "review-3"})
+        self.assertFalse(self.draft)
+        self.assertEqual(self.state["stage"], "ready")
+        self.assertTrue(self.state["url"].endswith("/pull/9"))
+        self.assertEqual(self.git("rev-parse", "main"), self.base)
+
+    def test_WMX_04_missing_and_stale_reviews(self):
+        self.code("sample")
+        self.write("behavior", verdict="approve", comments=[])
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            self.advance()
+        self.write("failure", verdict="approve", head=self.base, comments=[])
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            self.advance()
+        self.write("failure", verdict="approve", comments=[])
+        self.head_override = self.base
+        with self.assertRaisesRegex(ValueError, "PR head changed"):
+            self.advance()
+        self.assertEqual(self.posts, [])
+        self.assertTrue(self.draft)
+
+    def test_WMX_04_missing_reply_or_inconsistent_decision(self):
+        self.code("sample")
+        self.write("behavior", verdict="request_changes", comments=[])
+        with self.assertRaisesRegex(ValueError, "Inconsistent"):
+            self.advance()
+        self.request_fix()
+        self.write("coder", title="No response", replies={})
+        with self.assertRaisesRegex(ValueError, "reply per ID"):
+            self.advance()
+        self.assertTrue(self.draft)
+
+    def test_WMX_04_withdrawn_approval_on_resume(self):
+        self.code("sample")
+        for role in team.REVIEWERS:
+            self.write(role, verdict="approve", comments=[])
+        self.advance()
+        saved = json.loads((self.folder / "run.json").read_text())
+        loop.inspect(saved, False)
+        self.posts[0]["body"] = "Withdrawn"
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaisesRegex(ValueError, "approval changed"):
+                loop.inspect(saved, False)
+        self.assertEqual(output.getvalue(), "")
+
+    def test_WMX_04_partial_review_is_not_replayed(self):
+        self.code("sample")
+        for role in team.REVIEWERS:
+            self.write(role, verdict="approve", comments=[])
+        def lost_response(repo, path, **kwargs):
+            response = self.api(repo, path, **kwargs)
+            if path.endswith("/reviews"):
+                raise RuntimeError("lost response")
+            return response
+
+        with patch.object(pull, "api", lost_response):
+            with self.assertRaisesRegex(RuntimeError, "lost response"):
+                self.advance()
+        with self.assertRaisesRegex(ValueError, "Already attempted"):
+            self.advance()
+        self.assertEqual(len(self.posts), 1)
+        self.assertTrue(self.draft)
+
+    def test_WMX_05_combined_check_and_review_feedback(self):
+        self.code("sample")
+        self.checks = [
+            dict(__typename="StatusContext", context="lint", state="SUCCESS",
+                 targetUrl=None, description=None),
+            dict(__typename="CheckRun", name="CSV tests", status="COMPLETED",
+                 conclusion="FAILURE", detailsUrl="https://example.org/job/45", summary="Mismatch",
+                 annotations=dict(nodes=[dict(path="csv.txt", location=dict(start=dict(line=1)),
+                                              message="Expected header")])),
+        ]
+        self.request_fix()
+        self.assertTrue(self.draft)
+        role, original, brief = self.turns[-1]
+        self.assertEqual(role, "coder")
+        for detail in ("CSV tests", "FAILURE", "job/45", "Mismatch", "Expected header", "Include header"):
+            self.assertIn(detail, brief)
+        self.assertNotIn("lint", brief)
+        self.write("coder", title="Unchanged", replies={"77": "No fix"})
+        with self.assertRaisesRegex(ValueError, "failed checks"):
+            self.advance()
+        self.code("header", **{"77": "Added header"})
+        self.checks[1]["conclusion"] = "SUCCESS"
+        self.approve()
+        self.assertEqual(self.state["checks"]["passed"], 2)
+        self.assertEqual(self.state["stage"], "ready")
+        self.assertEqual(len(self.posts), 4)
+        self.assertEqual(len(self.answers), 1)
+        self.assertEqual(set(self.checked_heads), {original, self.state["head"]})
+        self.assertNotIn("Expected header", json.dumps([self.posts, self.answers]))
+
+    def test_WMX_05_06_failure_after_approvals_returns_to_coder(self):
+        self.code("sample")
+        self.checks = [dict(__typename="StatusContext", context="integration", state="PENDING",
+                            description="Server did not start", targetUrl="https://ci.example/1")]
+        self.approve()
+        self.assertEqual(self.state["stage"], "checks-1")
+        self.assertTrue(self.draft)
+        self.checks[0]["state"] = "ERROR"
+        self.advance()
+        self.assertEqual(self.turns[-1][0], "coder")
+        self.assertIn("Server did not start", self.turns[-1][2])
+        self.assertEqual(self.state["requests"], [])
+        self.assertEqual(self.state["stage"], "code-2")
+        self.assertEqual(len(self.posts), 2)
+        self.assertTrue(self.draft)
+
+    def test_WMX_06_pending_resume_without_reposting_reviews(self):
+        self.code("sample")
+        self.checks = [dict(__typename="CheckRun", name="test", status="IN_PROGRESS",
+                            conclusion=None, detailsUrl=None, permalink="job")]
+        self.approve()
+        self.state = json.loads((self.folder / "run.json").read_text())
+        self.advance()
+        self.assertTrue(self.draft)
+        self.assertEqual(self.state["checks"]["pending"], ["test"])
+        self.checks = [dict(self.checks[0], status="COMPLETED", conclusion=outcome)
+                       for outcome in ("SUCCESS", "SKIPPED", "NEUTRAL")]
+        self.advance()
+        self.assertFalse(self.draft)
+        self.assertEqual(self.state["checks"]["skipped"], 2)
+        self.assertEqual(len(self.posts), 2)
+        self.assertEqual(len(self.turns), 3)
+
+    def test_WMX_07_check_errors_and_late_failure(self):
+        self.code("sample")
+        with patch.object(checks, "run", return_value='{"errors":[{"message":"forbidden"}]}'):
+            with self.assertRaisesRegex(ValueError, "errors reading"):
+                self.approve()
+        self.assertTrue(self.draft)
+        self.state = json.loads((self.folder / "run.json").read_text())
+        wrong = dict(data=dict(repository=dict(object=dict(oid=self.base, statusCheckRollup=None))))
+        with patch.object(checks, "run", return_value=json.dumps(wrong)):
+            with self.assertRaisesRegex(ValueError, "Cannot verify checks"):
+                self.advance()
+        self.assertTrue(self.draft)
+        self.advance()
+        self.assertEqual(len(self.posts), 2)
+        self.assertFalse(self.draft)
+        self.checks = [dict(__typename="CheckRun", name="rerun", status="COMPLETED",
+                            conclusion="TIMED_OUT", detailsUrl="https://example.org/job/2")]
+        with self.assertRaisesRegex(ValueError, "no longer clear"):
+            loop.inspect(self.state, False)
+
+
+class OpenSpecLoop(LoopFixture):
+    def setUp(self):
+        super().setUp()
+        self.state.update(root=str(self.root), change="add-export")
+        self.coder = self.folder / "coder"
+        self.path = Path("openspec/changes/add-export")
+        self.source = self.root / self.path
+        self.tasks = self.coder / self.path / "tasks.md"
+        self.spec = Path("specs/csv-export/spec.md")
+        (self.source / self.spec).parent.mkdir(parents=True)
+        (self.source / self.spec).write_text("""# Spec Delta
+
+## Purpose
+
+Export data as comma-separated tables including headers for empty reports.
+
+## ADDED Requirements
+
+### Requirement: Header
+Export SHALL include the header.
+
+#### Scenario: CSV-01 Empty table
+- **WHEN** the table is empty
+- **THEN** the file includes the header
+""")
+        (self.source / "proposal.md").write_text(
+            "# CSV\n\n## Why\n\nShare reports.\n\n## What Changes\n\n- Add export.\n\n## Impact\n\nCSV.\n")
+        (self.source / "design.md").write_text("# CSV design")
+        (self.source / "tasks.md").write_text("- [ ] 1.1 Verify CSV-01\n")
+        self.git("add", str(self.path / "proposal.md"))
+
+    def create(self, team_state, action, branch, *args):
+        self.assertEqual(action, "add")
+        self.assertIn("--headless", args)
+        self.git("worktree", "add", "-b", branch, self.coder, self.base)
+        return json.dumps(dict(worktree_path=str(self.coder), handle=branch))
+
+    def transfer(self):
+        with patch.object(plan, "mux", self.create):
+            plan.transfer(self.folder, self.state)
+        branch = self.git("branch", "--show-current", cwd=self.coder)
+        self.members["coder"] = dict(path=str(self.coder), pane="coder", branch=branch)
+        loop.launch(self.folder, self.state)
+
+    def implement(self):
+        self.transfer()
+        self.tasks.write_text("- [x] 1.1 Verify CSV-01\n")
+        self.git("add", str(self.tasks), cwd=self.coder)
+        self.code("header")
+        self.approve()
+        self.assertTrue(self.draft)
+        self.assertEqual(self.state["stage"], "archive-1")
+
+    def test_WMX_08_only_selected_files_move(self):
+        with (self.root / ".git/info/exclude").open("a") as exclude:
+            print("*.local", file=exclude)
+        (self.source / "notes.local").write_text("private")
+        other = self.source.parent / "another"
+        other.mkdir()
+        (other / "tasks.md").write_text("other plan")
+        unrelated = self.root / "local.txt"
+        unrelated.write_text("staged")
+        self.git("add", "local.txt")
+        unrelated.write_text("unstaged")
+        self.transfer()
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.base)
+        self.assertEqual(self.git("branch", "--show-current"), "main")
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "local.txt")
+        self.assertEqual(self.git("show", ":local.txt"), "staged")
+        self.assertEqual(unrelated.read_text(), "unstaged")
+        self.assertEqual((other / "tasks.md").read_text(), "other plan")
+        self.assertEqual(list(self.source.iterdir()), [self.source / "notes.local"])
+        self.assertFalse((self.coder / self.path / "notes.local").exists())
+        proposal = self.state["proposal"]
+        self.assertEqual(self.git("rev-parse", proposal + "^"), self.base)
+        self.assertEqual(self.turns[0][1], proposal)
+        self.assertEqual(set(self.git("diff", "--name-only", self.base, proposal).splitlines()),
+                         {str(self.path / p) for p in ("proposal.md", "tasks.md", "design.md", self.spec)})
+
+    def test_WMX_09_conflicting_stages_symlinks_and_traversal(self):
+        for unsafe in ("../unsafe", "archive", "-option", "a/b"):
+            with self.assertRaises(ValueError):
+                plan.change_path(unsafe)
+        linked = self.source / "linked"
+        linked.symlink_to(self.source / "tasks.md")
+        with self.assertRaisesRegex(ValueError, "Unsafe"):
+            self.transfer()
+        linked.unlink()
+        (self.source / "proposal.md").write_text("uncommitted revision")
+        with self.assertRaisesRegex(ValueError, "distinct staged"):
+            self.transfer()
+        self.assertEqual(self.turns, [])
+        self.assertTrue(self.source.exists())
+
+    def test_WMX_09_ignored_replacement_of_staged_deletion(self):
+        private = self.source / "private.local"
+        private.write_text("public")
+        self.git("add", private)
+        self.git("commit", "-qm", "previous draft", "--", private)
+        self.base = self.state["base_sha"] = self.git("rev-parse", "HEAD")
+        with (self.root / ".git/info/exclude").open("a") as exclude:
+            print("*.local", file=exclude)
+        self.git("rm", "--cached", private)
+        private.write_text("private")
+        with self.assertRaisesRegex(ValueError, "staged deletion"):
+            self.transfer()
+        self.assertEqual(private.read_text(), "private")
+        self.assertFalse(self.coder.exists())
+
+    def test_WMX_09_hidden_index_divergence(self):
+        design = self.source / "design.md"
+        self.git("add", design)
+        self.git("update-index", "--assume-unchanged", design)
+        design.write_text("private")
+        with self.assertRaisesRegex(ValueError, "Staged content"):
+            self.transfer()
+        self.assertEqual(design.read_text(), "private")
+        self.assertEqual(self.git("show", ":" + str(self.path / "design.md")), "# CSV design")
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.coder), self.base)
+
+    def test_WMX_09_staged_executable_mode(self):
+        design = self.source / "design.md"
+        self.git("config", "core.filemode", "false")
+        self.git("add", design)
+        self.git("update-index", "--chmod=+x", design)
+        with self.assertRaisesRegex(ValueError, "file modes"):
+            self.transfer()
+        self.assertTrue(self.git("ls-files", "--stage", design).startswith("100755"))
+        self.assertTrue(design.exists())
+
+    def test_WMX_09_commit_failure_preserves_source(self):
+        with patch.object(plan, "commit", side_effect=RuntimeError("hook rejected")):
+            with self.assertRaisesRegex(RuntimeError, "hook rejected"):
+                self.transfer()
+        self.assertTrue((self.source / "tasks.md").exists())
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), str(self.path / "proposal.md"))
+        self.assertEqual(self.turns, [])
+
+    def test_WMX_09_edit_during_transfer(self):
+        commit = plan.commit
+
+        def concurrent_edit(*args):
+            head = commit(*args)
+            (self.source / "tasks.md").write_text("concurrent edit")
+            return head
+
+        with patch.object(plan, "commit", concurrent_edit):
+            with self.assertRaisesRegex(ValueError, "differs|changed"):
+                self.transfer()
+        self.assertEqual((self.source / "tasks.md").read_text(), "concurrent edit")
+        self.assertTrue((self.source / "proposal.md").exists())
+        self.assertEqual(self.turns, [])
+
+    def test_WMX_10_incomplete_or_redefined_plan(self):
+        self.transfer()
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            self.code("header")
+        self.tasks.write_text("- [x] 1.1 Replace agreed task\n")
+        self.git("commit", "-am", "rewrite", cwd=self.coder)
+        with self.assertRaisesRegex(ValueError, "task definitions"):
+            self.advance()
+        (self.coder / self.path / self.spec).write_text("changed requirements")
+        self.git("commit", "-am", "rewrite spec", cwd=self.coder)
+        with self.assertRaisesRegex(ValueError, "plan changed"):
+            self.advance()
+        self.assertNotIn("pull", self.state)
+
+    def test_WMX_10_acceptance_gate_and_other_changes(self):
+        gate = self.root / "openspec/acceptance.py"
+        gate.write_text("import sys\nif sys.argv[1] == 'check': sys.exit('missing evidence')\n")
+        self.git("add", gate)
+        self.git("commit", "-qm", "acceptance", "--", gate)
+        self.base = self.state["base_sha"] = self.git("rev-parse", "HEAD")
+        self.transfer()
+        self.tasks.write_text("- [x] 1.1 Verify CSV-01\n")
+        self.git("add", self.tasks, cwd=self.coder)
+        with self.assertRaisesRegex(RuntimeError, "missing evidence"):
+            self.code("header")
+        other = self.tasks.parent.parent / "other/tasks.md"
+        other.parent.mkdir()
+        other.write_text("unrelated")
+        self.git("add", other, cwd=self.coder)
+        self.git("commit", "-qm", "unrelated", cwd=self.coder)
+        with self.assertRaisesRegex(ValueError, "plan changed"):
+            self.advance()
+        self.assertNotIn("pull", self.state)
+
+    def test_WMX_11_archive_and_verify_again(self):
+        self.implement()
+        before = self.state["head"]
+        self.advance()
+        archived = self.state["head"]
+        self.assertEqual(self.git("rev-parse", archived + "^"), before)
+        self.assertTrue((self.coder / self.state["archive"] / self.spec).is_file())
+        self.assertTrue((self.coder / "openspec" / self.spec).is_file())
+        self.assertEqual(self.state["stage"], "review-2")
+        self.assertTrue(self.draft)
+        self.approve()
+        self.assertEqual(self.state["stage"], "ready")
+        self.assertEqual([p["commit_id"] for p in self.posts], [before, before, archived, archived])
+        self.assertIn(archived, self.checked_heads)
+
+    def test_WMX_12_new_checks_before_archive(self):
+        self.implement()
+        self.checks = [dict(__typename="StatusContext", context="integration", state="PENDING",
+                            description="Server failure", targetUrl=None)]
+        self.advance()
+        self.assertEqual(self.state["stage"], "archive-1")
+        self.checks[0]["state"] = "ERROR"
+        self.advance()
+        self.assertTrue(self.tasks.is_file())
+        self.assertEqual(self.state["stage"], "code-2")
+        self.assertIn("Server failure", self.turns[-1][2])
+        self.assertEqual(len(self.posts), 2)
+
+    def test_WMX_12_block_archive_and_reopen_on_feedback(self):
+        self.implement()
+        with patch.object(plan, "archive_instructions", side_effect=ValueError("lifecycle blocked")):
+            with self.assertRaisesRegex(ValueError, "lifecycle blocked"):
+                self.advance()
+        self.assertTrue(self.tasks.is_file())
+        self.assertTrue(self.draft)
+        self.advance()
+        self.request_fix()
+        self.assertTrue(self.draft)
+        self.assertTrue(self.tasks.is_file())
+        self.assertFalse((self.coder / "openspec" / self.spec).exists())
+        self.assertIn("Include header", self.turns[-1][2])
+        self.code("fixed header", **{"77": "Updated header"})
+        self.approve()
+        self.assertTrue(self.state["stage"].startswith("archive-"))
+        self.advance()
+        self.approve()
+        self.assertEqual(self.state["stage"], "ready")

@@ -1,5 +1,50 @@
 # Agent skills
 
+## Take a prompt through PR review with workmux
+
+[workmux-pr-loop](skills/workmux-pr-loop/SKILL.md) lets your current agent
+coordinate three persistent Codex conversations. Link it from this checkout
+and start a new agent session in the target GitHub repository.
+
+```sh
+mkdir -p ~/.agents/skills
+ln -s "$PWD/skills/workmux-pr-loop" ~/.agents/skills/
+```
+
+> Use $workmux-pr-loop to fix empty CSV exports. Include a header row
+> when no records match and add a regression test.
+
+Use a local Rex server, [workmux with Codex hooks](https://workmux.dev/guide/status-tracking/),
+Git, Python 3.9+ and authenticated Codex and GitHub CLIs. The coder starts at
+the remote base tip. Open the new Rex session's **Team** tab to watch the
+workmux dashboard and PR activity, or jump into a role's tab.
+
+The caller opens a draft and sends inline requests and failing GitHub checks
+back to the coder together. Both reviewers check each revision. Their verdicts
+appear under your GitHub account as labeled reviews. The caller marks the PR
+ready when both approve the same commit and no reported checks are pending
+or failing. Skipped and neutral checks allow handoff, as does a repository
+with no reported checks. The PR stays open for you.
+
+### Start with an OpenSpec proposal
+
+Propose and refine the change on your current branch. Leave the plan
+uncommitted. Once you agree on the scope, ask your agent to run the loop.
+
+> Use $workmux-pr-loop to apply, verify and archive the OpenSpec change
+> `add-csv-export`. Bring the PR back to me for review.
+
+The agent runs `start --change add-csv-export`. Workmux creates the branch
+and worktree. The first commit contains the pending files from that change
+directory. Once verified, the runner cleans up those edits in your checkout,
+leaving other changes and ignored files alone. A file with different staged
+and unstaged edits needs reconciliation before transfer.
+
+The coder applies the plan. After verification, two approvals and clear
+checks, the orchestrator archives and syncs the specs in a separate commit
+on the same PR. Both agents and CI review the final revision before handoff.
+Plain prompt runs work without OpenSpec.
+
 ## Delegate an OpenSpec change in Rex
 
 Use [rex-pr-loop](skills/rex-pr-loop/SKILL.md) from the target repository.

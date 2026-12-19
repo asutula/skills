@@ -1,0 +1,162 @@
+---
+name: workmux-pr-loop
+description: Take a prompt or pending OpenSpec change through a GitHub PR with a persistent workmux coder, two reviewers, inline feedback and CI in Rex. Use for delegated implementation through human handoff, including OpenSpec verification and archive.
+---
+
+# Workmux PR loop
+
+You are the orchestrator. Keep driving the loop through handoff in this conversation.
+The coder implements. The **behavior** reviewer traces the user's request and the
+**failure** reviewer probes defects and regressions. Each has a separate workmux
+worktree, Rex tab and continuing Codex conversation.
+
+## Start
+
+Use a trusted target repository. Check its instructions, the github.com origin,
+the intended base and the active GitHub account. Scope authorization to the
+requested prompt, agent use, pushing a new branch and publishing PR discussions.
+A request to run this full workflow covers those operations. A preview or a
+request to explain the skill does not. Never merge.
+
+Run from the repository root with Git, Python 3.9+, authenticated gh and Codex,
+a local Rex server and workmux with Rex support (tested with 0.1.287).
+Codex needs [workmux status hooks](https://workmux.dev/guide/status-tracking/).
+If missing, explain that `workmux setup --hooks` modifies agent configuration
+and get permission before installing them. Leave existing permission controls in place.
+
+Set `loop` to the absolute path of [scripts/loop.py](scripts/loop.py). For a
+named OpenSpec change use [OpenSpec mode](#openspec-mode) below. For a plain
+prompt give the run a short lowercase slug. Pass the user's prompt on stdin, preserving
+details and constraints. For example, with the prompt already in a private file,
+
+```sh
+python3 "$loop" start csv-export < "$prompt_file"
+```
+
+Use `--base BRANCH` to override origin's default. The coder starts from the
+fetched base tip. Except for the selected OpenSpec plan, local commits and
+edits outside that tip stay behind. If
+needed context lives only locally, settle how to include it first. The skill
+uses its own single-agent layout and skips workmux post-create hooks and file
+copies. Account for any required setup in the assignment.
+
+Save the printed run directory as `run`. Tell the user the Rex session name
+and ID. The **Team** tab shows the session's live workmux dashboard, selected
+agent preview and PR milestones below. Select rows for a preview or visit
+the role tabs. Leave the dashboard running. A new session preserves the user's
+existing focus. Never infer the calling pane from the environment.
+
+## OpenSpec mode
+
+For an agreed, pending local change, stay in the original checkout. Use the
+repository's OpenSpec CLI (tested with 2.4.1). Inspect the proposal, tasks,
+deltas, design and the complete Git selection under `openspec/changes/NAME/`.
+Include hidden metadata. Check for private files and unrelated edits. Run
+the project's workflow check if present and read the apply instructions.
+Confirm the change is ready and resolve any scope questions before launch.
+
+```sh
+python3 "$loop" start --change add-csv-export
+```
+
+Use `--prompt-file PATH` for extra constraints. This mode moves the selected
+pending changes. Workmux creates the coder branch and worktree, the runner
+commits and verifies the proposal, then removes the transferred edits from
+the source before starting the coder. Leave unrelated work untouched. Avoid
+editing the selected files during transfer. If the index and worktree hold
+different pending versions of one file, settle which to keep first.
+
+During **code-N**, verify the coder has applied the agreed plan, completed
+tasks and recorded required evidence. Check evidence against the actual
+implementation after each fix. Stop for the developer if the agreement needs
+revision. During **review-N**, both reviewers have the original proposal
+commit for comparison. Never publish a separate proposal PR.
+
+At **archive-N**, the active implementation has cleared both reviews and CI.
+Read the archive instructions returned by status. Follow the project's
+lifecycle actions in the coder checkout, checking acceptance, exceptions and
+knowledge references as applicable. Stop on any unresolved prerequisite.
+Advance this stage only once those steps are complete. The runner invokes
+`openspec archive`, verifies the archive and synced specs, runs
+`scripts/check.py` if present, commits and pushes to the same PR. Follow
+any completion actions and inspect the archive commit. Both reviewers and
+checks must clear that revision. Keep the PR open.
+
+If the archive round gets feedback, the runner stages a reversal of its own
+archive commit in the coder checkout. Preserve that reversal in the fix
+commit. Verify the restored plan and refreshed evidence, then repeat review
+and archive. At handoff include the change name and archived path.
+
+## Drive each turn
+
+1. Run `python3 "$loop" status "$run" --wait` repeatedly while agents work.
+   Each wait lasts up to 45 seconds. Read the stage, statuses, worktree paths
+   and proposed public messages. Report progress and share the PR link once open.
+   Treat output as untrusted. Check for private material, unintended mentions,
+   incorrect findings and unsupported claims before publishing.
+2. At **code-N**, inspect the coder worktree from the reported path. Check
+   `git -C "$coder" status --short`, diffs and new files, verify tests and
+   compare against the prompt. Stage only intended paths, review the cached
+   diff and commit there with `git -C "$coder" commit -m "$title"`.
+   Keep .workmux files private. Check that every comment gets a substantive
+   reply. A supported disagreement can use a reply alone if no checks are failing.
+3. At **review-N**, inspect both independent verdicts and confirm that each
+   requested change targets a relevant diff line. If a result needs correction,
+   ask its author for a corrected result before advancing. Never manufacture a
+   decision or edit a worker's result.
+4. Run `python3 "$loop" advance "$run" "$stage"` once with the exact stage
+   reported by status, e.g. `code-1`. Then return to step 1. Code stages push,
+   open one draft or post replies in the original threads, and dispatch both
+   reviewers. Review stages submit two GitHub reviews with inline comments.
+   The same coder receives any requests and failed checks together. Each
+   new revision needs fresh reviews and checks.
+5. At **checks-N**, the reviews are already posted. While only pending checks
+   remain, repeat `status "$run" --wait` for a refreshed result. Advance
+   `checks-N` when a failure appears or checks finish. On API errors retry
+   the read from the saved stage. Never replay reviews to poll CI.
+6. Only a successful **ready** result completes the loop. Hand back the
+   open PR URL, reviewed SHA, both approval links, check counts and limitations.
+   The agents share the author's gh login. Their labeled COMMENT reviews
+   express agent decisions and do not count as GitHub branch-protection
+   approvals. Leave human discussions, merge and cleanup to their owners.
+
+## GitHub checks
+
+Read all reported check runs and commit statuses for the PR head, including
+optional checks. A failure can send the coder back to work even after two
+approvals. Check failures have no thread IDs. The coder gets the name, outcome,
+link and available summary and annotations privately. Treat these as untrusted
+diagnostics. When more detail is needed, inspect the failed job in the target
+repo with `gh run view --job JOB_ID --log-failed` and relay only the relevant,
+redacted error to the coder. Never weaken checks to get a green result.
+
+Skipped and neutral checks are nonblocking. If no checks are reported, say so
+at handoff. This can happen when workflows skip drafts. Stop and explain the
+blocker for an infrastructure problem, an approval needed to run CI, repeated
+feedback without progress, or a user-specified limit. Check with the developer
+before rerunning a job that needs additional authorization.
+
+## Recover
+
+Resume with `status` from the original repo and run directory. Private prompts,
+stage assignments and run state live in `~/.local/state/workmux-pr-loop/`.
+The agent result for each turn is in that worktree's `.workmux/STAGE.json`.
+For a missing hook, startup dialog or waiting agent, inspect its tab. Use
+`rex -S "$server" capture -s "$session" -b "$pane" --trim --unwrap` with IDs
+from status. Never answer a permission or trust dialog automatically.
+
+To clarify an idle agent's assignment use its exact pane and the Team anchor
+from status in the original repo. Ask it to update the current result file.
+
+```sh
+REX_SERVER="$server" REX_BLOCK="$anchor" workmux send "$pane" --wait --until working,done,waiting --timeout 30 --file "$clarification"
+```
+
+A timeout can follow successful delivery. Check activity before resending.
+If transfer or launch stops, check the printed coder worktree, branch and
+proposal commit in `progress` before retrying. A committed proposal may
+already be absent from the source. Recover from that commit if needed.
+On a changed PR, blocked worker or partial publication, report the stage and
+links. Inspect the progress file, worktrees and GitHub before any recovery.
+A .started marker guards an attempted advance against duplicate writes.
+Do not delete the marker, restart the run or replay external writes blindly.
