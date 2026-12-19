@@ -114,7 +114,7 @@ class WorkspaceTest(unittest.TestCase):
 
     def run_offline(self, *args, complete=0):
         with patch.object(Path, "cwd", return_value=self.root), \
-                patch("run.check_plan", return_value={"complete": complete}), \
+                patch("workspace.check_plan", return_value={"progress": {"complete": complete}, "tasks": []}), \
                 patch("run.shutil.which", return_value="installed"), \
                 patch("run.GitHub", side_effect=AssertionError("Unexpected GitHub access")), \
                 patch("run.prepare", side_effect=AssertionError("Unexpected worktree")), \
@@ -184,7 +184,7 @@ class WorkspaceTest(unittest.TestCase):
         path.write_text('[coder]\nagent="pi"')
         preview = json.loads(self.run_offline("--team", str(path))[0])
         self.assertEqual(preview["team"]["Coder"], {"agent": "pi"})
-        with patch.object(Path, "cwd", return_value=self.root), patch("run.check_plan", return_value={}), \
+        with patch.object(Path, "cwd", return_value=self.root), patch("workspace.check_plan", return_value={"progress": {}, "tasks": []}), \
                 patch("run.shutil.which", side_effect=lambda t: None if t == "pi" else t), \
                 patch("run.GitHub", side_effect=AssertionError("Unexpected publication")), \
                 patch("builtins.print"), self.assertRaisesRegex(ValueError, "Missing pi"):

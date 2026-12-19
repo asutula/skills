@@ -50,7 +50,74 @@ def check_plan(root, change, expected="ready"):
             or Path(info["changeDir"]).resolve() != folder):
         raise ValueError(f"Expected {expected} for {folder}, got {info.get('state')}: "
                          f"{info.get('lifecycleError', info.get('instruction'))}")
-    return info.get("progress", {})
+    return info
+
+
+HOSTED = re.compile(r"^(?:\d+(?:\.\d+)*\s+)?\[hosted-ci\](?:\s+|$)")
+
+
+class Checklist:
+    """Only the operator's original CI tasks can survive a coder turn unchecked."""
+
+    def __init__(self, root, change):
+        self.root = root
+        self.change = change
+        self.path = root / "openspec" / "changes" / change / "tasks.md"
+        info = check_plan(root, change)
+        self.progress = info["progress"]
+        tasks = info["tasks"]
+        self.identities = self._identities(tasks)
+        self.marked = [task["description"] for task in tasks if HOSTED.match(task["description"])]
+        self.pending = [i for i, task in enumerate(tasks)
+                        if not task["done"] and HOSTED.match(task["description"])]
+        self.evidence = None
+        self._check_source(tasks)
+
+    @staticmethod
+    def _identities(tasks):
+        return [(task.get("sourcePath"), task["description"]) for task in tasks]
+
+    def _check_source(self, tasks):
+        for index in self.pending:
+            task = tasks[index]
+            if (task.get("sourcePath") != str(self.path) or not task.get("line")
+                    or self.path.resolve() != self.path or self.path.stat().st_nlink != 1):
+                raise ValueError("Hosted CI needs OpenSpec line locations in a regular tasks.md")
+
+    def verify(self, decision):
+        expected = "awaiting_ci" if self.pending else "ready"
+        if decision != expected:
+            raise ValueError(f"Expected coder decision {expected}, got {decision}")
+        info = check_plan(self.root, self.change, "ready" if self.pending else "all_done")
+        tasks = info["tasks"]
+        if self._identities(tasks) != self.identities:
+            raise ValueError("OpenSpec tasks changed during the run. Review the plan before retrying.")
+        if ([i for i, task in enumerate(tasks) if not task["done"]] != self.pending
+                or info["progress"]["remaining"] != len(self.pending)):
+            raise ValueError("Only the original pending [hosted-ci] tasks must be unchecked")
+        self._check_source(tasks)
+        if self.evidence and (self.path.resolve() != self.path
+                              or self.evidence not in self.path.read_text().splitlines()):
+            raise ValueError("Hosted CI evidence changed during the run")
+        return tasks
+
+    def record(self, head, link, count):
+        tasks = self.verify("awaiting_ci")
+        lines = self.path.read_bytes().decode().splitlines(keepends=True)
+        for index in self.pending:
+            task = tasks[index]
+            pos = task["line"] - 1
+            if not 0 <= pos < len(lines) or not re.fullmatch(
+                    r"[-*+] +\[ \] +" + re.escape(task["description"]), lines[pos].strip()):
+                raise ValueError(f"Unexpected hosted CI task at {self.path}:{pos + 1}")
+            lines[pos] = lines[pos].replace("[ ]", "[x]", 1)
+        newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
+        self.evidence = f"Hosted CI passed for {head}. [GitHub checks]({link}) ({count} passed)."
+        updated = "".join(lines).rstrip("\r\n") + newline * 2 + self.evidence + newline
+        self.path.write_bytes(updated.encode())
+        self.pending.clear()
+        self.verify("ready")
+        return str(self.path.relative_to(self.root))
 
 
 def changed(root, *paths):

@@ -1,3 +1,6 @@
+## 2026-12-19
+* **Update** [2026-12-19T02:41:21Z]: Updated concept `rex/agent-reviews.md`. — Explain why hosted CI waits for draft publication and runs again on the evidence commit.
+
 ## 2026-12-18
 * **Update** [2026-12-18T03:11:02Z]: Updated concept `rex/agent-reviews.md`. — Record when review tabs share the orchestrator session
 * **Update** [2026-12-18T01:09:14Z]: Updated concept `rex/review-threads.md`. — Record the separate automatic tuicr tab and developer-controlled reloads.

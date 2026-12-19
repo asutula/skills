@@ -10,8 +10,13 @@ from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/rex-pr-loop/scripts"))
 from review import GitHub, run_loop
+from hosted_ci import CHECKS
 from overview import follow
 from test_agents import response
+
+
+def plan():
+    return dict(tasks=[], progress={"remaining": 0})
 
 
 class FakeHub(GitHub):
@@ -56,6 +61,11 @@ class FakeHub(GitHub):
                     base=dict(ref=base, sha=base_sha))
 
     def graphql(self, query, **variables):
+        if query == CHECKS:
+            assert variables == {"id": "PR9", "after": None}
+            ref = dict(refUpdateRule=None, rules=dict(pageInfo=dict(hasNextPage=False), nodes=[]))
+            return dict(node=dict(headRefOid=self.pushes[-1], baseRefOid=self.base_sha,
+                                  baseRef=ref, statusCheckRollup=None))
         assert "markPullRequestReadyForReview" in query and variables == {"id": "PR9"}
         self.promotions += 1
         self.is_draft = False
@@ -226,7 +236,7 @@ class LoopTest(unittest.TestCase):
 
         with patch("workers.shutil.which", side_effect=lambda tool: tool), \
                 patch("workers.subprocess.run", side_effect=self.rex_wait), \
-                patch("workers.command", side_effect=self.rex), patch("review.check_plan"), \
+                patch("workers.command", side_effect=self.rex), patch("workspace.check_plan", return_value=plan()), \
                 patch("review.origin", return_value=(self.hub.remote, self.hub.repo)), \
                 patch("review.git", side_effect=self.hub.git), \
                 patch("review.commit", side_effect=commit), redirect_stdout(self.output):

@@ -3,9 +3,9 @@ type: Decision
 title: Delegate OpenSpec work with agent sign-offs
 description: Why Rex uses an isolated checkout and two agent comments for human handoff.
 tags: [explanation, accepted]
-generated: { by: agent/codex, at: "2026-12-18T03:11:02Z" }
+generated: { by: agent/codex, at: "2026-12-19T02:41:21Z" }
 status: stable
-code_refs: [skills/rex-pr-loop/SKILL.md, skills/rex-pr-loop/scripts/review.py, skills/rex-pr-loop/scripts/placement.py]
+code_refs: [skills/rex-pr-loop/SKILL.md, skills/rex-pr-loop/scripts/review.py, skills/rex-pr-loop/scripts/placement.py, skills/rex-pr-loop/scripts/hosted_ci.py]
 sources:
   - id: owner
     title: Rex workflow choices
@@ -13,6 +13,9 @@ sources:
   - id: github
     title: Reviewing proposed changes in a pull request
     resource: https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/reviewing-proposed-changes-in-a-pull-request
+  - id: ci
+    title: Hosted CI workflow
+    resource: "Project owner and Codex, hosted CI workflow, 2026-12-18"
 ---
 
 # Delegate OpenSpec work with agent sign-offs
@@ -27,9 +30,14 @@ On 2026-12-17 the project owner chose the current agent as orchestrator with sep
 
 The project owner chose to keep Overview and the [PR viewer](review-threads.md) with the orchestrator when its Rex session is known. A background agent may serve multiple panes, so a launch with no reliable session ID gets a dedicated session. Sharing a session leaves each run's worktree and [worker exit checks](worker-exits.md) independent.[^owner]
 
+On 2026-12-18 the project owner chose to allow predeclared `[hosted-ci]` tasks to remain open on a draft. The runner can verify GitHub checks only after pushing. It records that evidence once, then checks CI and obtains fresh agent sign-offs on the final revision. Required checks gate handoff even without a marked task.[^ci]
+
 ## Alternatives and consequences
 
 Formal approvals would require distinct reviewer identities. Revisit that option if agent decisions must count toward branch protection. Comment labels identify roles within a run and do not authenticate separate people. Keep the [repository checks](../shared/repository-checks.md) independent of those decisions.
 
+Recording the first passing revision costs an extra review round. Writing every passing revision back into the checklist would trigger another revision indefinitely. The final result carries the last revision's evidence.
+
 [^github]: GitHub Docs, Reviewing proposed changes in a pull request.
 [^owner]: Project owner and Codex, Rex workflow choices, 2026-12-17.
+[^ci]: Project owner and Codex, hosted CI workflow, 2026-12-18.

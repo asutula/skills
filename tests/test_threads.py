@@ -7,9 +7,9 @@ import unittest
 from unittest.mock import patch
 
 from test_findings import finding
-from test_review import FakeHub
+from test_review import FakeHub, plan
 from discussion import RESOLVE, THREADS
-from review import GitHub, coordinate
+from review import Checklist, GitHub, coordinate
 
 
 class ThreadHub(FakeHub):
@@ -49,7 +49,7 @@ class ThreadHub(FakeHub):
                 self.resolved.add(node)
             return {"resolveReviewThread": {"thread": {"id": node, "isResolved": node in self.resolved}}}
         if query != THREADS:
-            if self.failure == "still draft":
+            if self.failure == "still draft" and "markPullRequestReadyForReview" in query:
                 self.promotions += 1
                 return {"markPullRequestReadyForReview": {"pullRequest": {"id": "PR9", "isDraft": True}}}
             return super().graphql(query, **variables)
@@ -147,10 +147,11 @@ class ThreadTest(unittest.TestCase):
 
     def run_rounds(self):
         with patch("view.command", side_effect=self.open_tab), patch("view.shutil.which", return_value=self.viewer), \
-                patch("review.check_plan"), patch("review.origin", return_value=(self.hub.remote, self.hub.repo)), \
+                patch("workspace.check_plan", return_value=plan()), \
+                patch("review.origin", return_value=(self.hub.remote, self.hub.repo)), \
                 patch("review.git", side_effect=self.hub.git), redirect_stdout(self.output), \
                 patch("review.commit", side_effect=lambda root, branch, old, *args: old + "+"):
-            coordinate(self.turns, "branch", "start", self.hub, 3)
+            coordinate(self.turns, "branch", "start", self.hub, 3, Checklist(self.root, "example"))
 
     def test_THR_01_THR_02_THR_03_THR_06_all_scopes(self):
         self.run_rounds()

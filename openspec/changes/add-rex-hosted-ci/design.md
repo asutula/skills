@@ -1,0 +1,7 @@
+# Draft and handoff boundaries
+
+The runner snapshots the original OpenSpec task identities before starting the coder. An optional task number followed by `[hosted-ci]` delegates verification of the PR checks to the runner. It grants no permission to defer other work. Agents still verify local work and stop on genuine blockers. The orchestrator owns hosted evidence because workers cannot access GitHub.
+
+Use GitHub's PR check rollup with the expected head and base, PR-specific required flags, classic protection and active ruleset contexts. Missing checks can be absent from the rollup. Require explicit success. A marked plan without required contexts waits for all reported checks and must have at least one. Remember expected checks across pushes to detect disappearance. Unknown evidence, unavailable checks on drafts and bounded waits end in an actionable stop. A failing check returns limited, untrusted diagnostics to the coder privately. Run monitoring alongside review, then refresh after review and around promotion.
+
+When the implementation passes review and CI, record the tested head and a check link in the checklist, mark only the tagged boxes and publish one evidence commit. This uses another review round within the existing budget. The last revision must pass independently, including after any further fixes. Use GitHub's checks and final handoff result for the last revision's evidence so no self-referential commit is needed. Never archive or merge.

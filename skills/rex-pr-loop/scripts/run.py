@@ -10,7 +10,7 @@ import tempfile
 
 from agents import team
 from placement import check_session, session_options
-from workspace import changed, check_plan, git, prepare
+from workspace import Checklist, changed, git, prepare
 from review import GitHub, origin, run_loop
 
 
@@ -21,15 +21,21 @@ def main(argv=None):
     parser.add_argument("--publish", action="store_true", help="run agents, push and post on GitHub")
     parser.add_argument("--base", help="override origin's default branch")
     parser.add_argument("--rounds", type=int, default=4, help="maximum review rounds (default 4)")
+    parser.add_argument("--ci-timeout", type=int, default=1800,
+                        help="seconds to wait for checks per review round (default 1800)")
     session_options(parser)
     args = parser.parse_args(argv)
     if args.rounds < 1:
         parser.error("--rounds must be positive")
+    if args.ci_timeout < 1:
+        parser.error("--ci-timeout must be positive")
     choices = team(args.team)
     root = Path.cwd().resolve()
     if Path(git(root, "rev-parse", "--show-toplevel")).resolve() != root:
         parser.error("Run from the target repository root")
-    progress = check_plan(root, args.change)
+    plan = Checklist(root, args.change)
+    if plan.pending and args.rounds < 2:
+        parser.error("Allow at least two rounds to recheck the hosted CI evidence commit")
     start = git(root, "rev-parse", "HEAD")
     local = changed(root)
     files = {p for p in local if p.startswith(f"openspec/changes/{args.change}/")}
@@ -41,11 +47,13 @@ def main(argv=None):
         print(f"Publication unavailable. {error}")
         repo = None
     print(json.dumps(dict(change=args.change, root=str(root), head=start,
-                          github=repo, progress=progress, excluded_edit_count=len(local - files),
+                          github=repo, progress=plan.progress, hosted_ci=plan.marked,
+                          excluded_edit_count=len(local - files),
                           base=args.base or "origin default", local_plan_edits=sorted(files),
-                          rounds=args.rounds, team=choices, rex_session=args.session or "new"),
+                          rounds=args.rounds, ci_timeout=args.ci_timeout,
+                          team=choices, rex_session=args.session or "new"),
                      indent=2), flush=True)
-    if progress.get("complete") and local - files:
+    if plan.progress.get("complete") and local - files:
         print("Warning: completed tasks may depend on excluded edits. Verify them against HEAD.",
               flush=True)
     if not args.publish:
@@ -64,8 +72,8 @@ def main(argv=None):
     branch = "rex/" + directory.name
     print(f"Worktree {target} on {branch}", flush=True)
     prepare(root, target, branch, start, files)
-    check_plan(target, args.change)
-    run_loop(target, args.change, branch, start, github, args.rounds, choices, session=args.session)
+    run_loop(target, args.change, branch, start, github, args.rounds, choices, session=args.session,
+             ci_timeout=args.ci_timeout)
 
 
 if __name__ == "__main__":

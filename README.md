@@ -5,7 +5,7 @@
 Use [rex-pr-loop](skills/rex-pr-loop/SKILL.md) from the target repository.
 The current agent coordinates a coder, a spec reviewer and a code
 quality reviewer. The runner publishes a draft PR and agent discussions
-through your GitHub login. After all findings are resolved and
+through your GitHub login. After required CI passes, all findings are resolved and
 [both agents sign off](knowledge/rex/agent-reviews.md) on the same commit,
 it marks the PR ready for your review and leaves it open.
 
@@ -25,10 +25,44 @@ python3 "$runner" add-export --publish --rounds 4
 
 Preview is local. Live runs need Rex, the selected agent CLIs, Git, Python 3.9+, OpenSpec
 with a local task list, and GitHub CLI authenticated for a github.com
-`origin` with push, draft PR and review thread access. Check the commits on HEAD before publishing.
+`origin` with push, draft PR, checks, commit status and review thread access. Check the commits on HEAD before publishing.
 The new branch starts there and includes local edits under the named change.
 Commit any other work the plan depends on first. Use `--base BRANCH` to
 override the default target. Each live run can consume up to three agent turns per round.
+
+### Verify hosted CI
+
+For a plan that requires hosted CI, separate the local work from the
+verification that needs a PR. In the change's `tasks.md`, write for example
+
+```markdown
+- [ ] 3.1 Run the local test suite.
+- [ ] 3.2 [hosted-ci] Verify that the PR checks pass.
+```
+
+Check the preview's `hosted_ci` list. The marker belongs at the start of the
+task after any task number. Only those predeclared boxes can stay open for
+the draft. The coder returns `awaiting_ci` and the runner watches GitHub
+while the two reviewers work. A blocked worker still stops the run.
+
+| Plan | Checks needed on each revision |
+| --- | --- |
+| Any plan with required GitHub status checks | All required checks must succeed. |
+| Marked plan without required checks | At least one check must report. All reported checks must succeed. |
+| Unmarked plan without required checks | Optional checks do not gate handoff. |
+
+The marker covers this policy as a whole. Make any specific mandatory job
+required in GitHub. The runner sends failed checks to the coder with review
+feedback, including short excerpts of failed Actions logs when available.
+Review the selected provider's access to these logs before publishing.
+Missing checks and pending checks have a 30-minute wait per round by default.
+Use `--ci-timeout SECONDS` to adjust it. Skipped checks do not count as success.
+Make sure checks run on draft PRs and checklist-only commits.
+
+Once review and CI pass, the runner checks off the deferred tasks and records
+the tested commit and checks link in one commit. Allow at least two rounds
+with `--rounds` (default four). Both reviewers and CI check the new commit.
+The final result links to the last revision's checks, avoiding another push.
 
 ### Choose where the tabs open
 
@@ -73,13 +107,13 @@ agents or contacting GitHub. With tuicr installed, the second tab shows
 a local **Sample diff**. The panes stay open for inspection.
 
 Keep the runner alive and watch **Overview**.
-The top left pane shows the current round, commit, finding counts and PR links.
+The top left pane shows the current round, commit, CI progress, finding counts and PR links.
 The other three panes follow Coder, Spec and Quality across rounds.
 They show reported activity, elapsed time and time since the last event
 after ten quiet seconds. Activity detail varies by CLI. Silence alone tells
 you nothing about completion. Each turn gets a detached Rex block and a
-fresh context with the prior agent discussion. CI and unrelated human
-discussions stay outside the loop.
+fresh context with the prior agent discussion. Unrelated human discussions
+stay outside the loop.
 
 Each finding gets an ID such as `Quality-1-2` (the second quality finding
 in round 1). Single lines, ranges and files have GitHub review threads.

@@ -7,10 +7,11 @@ from uuid import uuid4
 
 from discussion import Discussion, confirm
 from findings import check_answers
+from hosted_ci import HostedCI
 from overview import Overview
 from view import offer
 from workers import REVIEWERS, Workers
-from workspace import check_plan, command, commit, git
+from workspace import Checklist, command, commit, git
 
 
 def origin(root):
@@ -134,24 +135,29 @@ class GitHub:
         self.draft = False
 
 
-def run_loop(root, change, branch, head, github, rounds, choices=None, session=None):
+def run_loop(root, change, branch, head, github, rounds, choices=None, session=None, ci_timeout=1800):
+    plan = Checklist(root, change)
     with Overview(root.parent) as overview:
         workers = Workers(root, change, overview, choices, session)
-        coordinate(workers, branch, head, github, rounds)
+        coordinate(workers, branch, head, github, rounds, plan, ci_timeout)
 
 
-def coordinate(workers, branch, head, github, rounds):
+def coordinate(workers, branch, head, github, rounds, plan, ci_timeout=1800):
     report = workers.overview.report
     discussion = Discussion(github, workers.root.parent, report)
+    ci = HostedCI(github, bool(plan.marked), report)
 
-    def code(number, previous):
-        job = workers.start("Coder", number, previous, github.base_sha, discussion.context() if number else {})
+    def code(number, previous, failures=None):
+        context = discussion.context() if number else {}
+        if failures:
+            context["ci_failures"] = ci.diagnostics(failures)
+        job = workers.start("Coder", number, previous, github.base_sha, context)
         message = workers.finish(job)
         check_answers("Coder", message, discussion.findings)
         if number:
             discussion.verify()
         report(f"Coder-{number}", "Checking completed tasks and changed files")
-        check_plan(workers.root, workers.change, expected="all_done")
+        plan.verify(message["decision"])
         new = commit(workers.root, branch, previous, message["files"], message["title"])
         if number:
             github.verify(branch, previous)
@@ -160,7 +166,16 @@ def coordinate(workers, branch, head, github, rounds):
             github.push(branch, new, previous if number else "")
         elif not number:
             raise ValueError("Coder provided no changes")
+        elif failures:
+            raise ValueError("Failed hosted CI needs a new revision or operator intervention")
         return new, message
+
+    def review(number, head):
+        reviews = workers.reviews(number, head, github.base_sha, discussion.context())
+        github.verify(branch, head)
+        report("Discussion", "Verifying findings and replies")
+        remaining = discussion.review(number, head, reviews)
+        return reviews, remaining
 
     head, initial = code(0, head)
     github.open(branch, initial)
@@ -169,13 +184,25 @@ def coordinate(workers, branch, head, github, rounds):
     for number in range(1, rounds + 1):
         github.verify(branch, head)
         report(f"Round {number} of {rounds}", f"Reviewing {head[:10]}")
-        reviews = workers.reviews(number, head, github.base_sha, discussion.context())
+        (reviews, remaining), checks = ci.during_review(head, ci_timeout, lambda: review(number, head))
         github.verify(branch, head)
-        report("Discussion", "Verifying findings and replies")
-        remaining = discussion.review(number, head, reviews)
-        github.verify(branch, head)
+        if not remaining and not checks.failures and plan.pending:
+            if number == rounds:
+                raise RuntimeError(f"Review limit reached before hosted CI evidence on {github.url}")
+            discussion.verify()
+            github.verify_remote_head(branch, head)
+            count = ci.confirm(head)
+            report("Hosted CI", f"Recording {count} passing checks for {head[:10]}")
+            filename = plan.record(head, ci.link(head), count)
+            previous = head
+            head = commit(workers.root, branch, previous, [filename], "Record hosted CI verification")
+            github.verify(branch, previous)
+            github.push(branch, head, previous)
+            github.verify(branch, head, previous=previous)
+            continue
         signed = {role: discussion.sign_off(role, number, head, reviews[role])
-                  for role in REVIEWERS if reviews[role]["decision"] == "approve"}
+                  for role in REVIEWERS if not checks.failures and not plan.pending
+                  and reviews[role]["decision"] == "approve"}
         if not remaining and len(signed) == len(REVIEWERS):
             links = [receipt["link"] for receipt in signed.values()]
             if len(set(links)) != len(REVIEWERS):
@@ -183,6 +210,8 @@ def coordinate(workers, branch, head, github, rounds):
             for receipt in signed.values():
                 confirm(github, receipt)
             discussion.verify()
+            plan.verify("ready")
+            ci.confirm(head)
             github.verify(branch, head)
             github.verify_remote_head(branch, head)
             github.ready()
@@ -190,17 +219,21 @@ def coordinate(workers, branch, head, github, rounds):
             discussion.verify()
             for receipt in signed.values():
                 confirm(github, receipt)
+            plan.verify("ready")
+            count = ci.confirm(head)
             github.verify_remote_head(branch, head)
             report("Commit", head)
             for role, link in zip(REVIEWERS, links):
                 report(f"{role} sign-off", link)
             report("Ready", f"Open for human review · {github.url}", "done")
-            print(json.dumps(dict(ready_for_human_review=github.url, commit=head,
-                                  sign_offs=links), indent=2), flush=True)
+            result = dict(ready_for_human_review=github.url, commit=head, sign_offs=links)
+            if count:
+                result["hosted_ci"] = dict(passed=count, url=ci.link(head))
+            print(json.dumps(result, indent=2), flush=True)
             return
         if number == rounds:
             raise RuntimeError(f"Review limit reached on {github.url}")
         previous = head
-        head, reply = code(number, previous)
+        head, reply = code(number, previous, checks.failures)
         github.verify(branch, head, previous=previous if head != previous else None)
         discussion.coder(head, reply)
