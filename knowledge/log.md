@@ -1,4 +1,5 @@
 ## 2026-12-19
+* **Update** [2026-12-19T19:33:06Z]: Updated concept `rex/workmux-targets.md`. — Record preview cropping and the three-agent layout check
 * **Update** [2026-12-19T18:48:45Z]: Updated concept `rex/workmux-targets.md`. — Record handle normalization and opening a prepared worktree in Rex
 * **Creation** [2026-12-19T17:26:59Z]: Documented concept `rex/workmux-targets.md` (Target workmux agents in Rex). — Record observed Rex targeting differences between workmux commands.
 * **Update** [2026-12-19T03:51:21Z]: Updated concept `rex/agent-reviews.md`. — Explain native reasoning settings and the distinction between requested and effective effort.

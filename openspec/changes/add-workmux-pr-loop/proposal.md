@@ -7,6 +7,7 @@ A developer wants to give the calling agent a prompt and watch a coder and two r
 ## What Changes
 
 - Add `workmux-pr-loop` with persistent workmux agents in Rex, targeted GitHub reviews and replies, and a handoff tied to two approvals of the same revision.
+- Each reviewer decides when to resolve each of their own findings. The caller needs permission to resolve those threads on GitHub and verifies resolution before archive and handoff.
 - Use GitHub checks on the reviewed commit as coder feedback alongside inline requests. Wait for outstanding checks before handoff.
 - Optionally start from a pending local OpenSpec change. Transfer and commit the agreed plan on the workmux branch, apply it, verify acceptance, archive within the same PR and repeat reviews and checks before handoff.
 

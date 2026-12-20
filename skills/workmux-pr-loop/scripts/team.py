@@ -42,13 +42,17 @@ def dashboard(directory, name):
     server = json.loads(run("rex", "server", "status", "--json"))["endpoint"]
     require(server.startswith("unix:"), "Use a local Rex Unix socket")
     rex = ["rex", "-S", server]
+    # Workmux previews the bottom rows, including the gap above Codex's footer.
+    # Keep room for all three agent rows even on a 24-line terminal.
     receipt = json.loads(run(*rex, "new", name, "--window", "Team", "--json",
                              "-c", os.getcwd(), "--shell=none", "--env", "PATH",
-                             "--", shutil.which("workmux"), "dashboard", "--session"))
+                             "--", shutil.which("workmux"), "dashboard", "--session",
+                             "--preview-size", "75"))
     session = receipt["session_id"]
     anchor = receipt["initial_windows"][0]["block_ids"][0]
     print(f"Rex session {session}", flush=True)
-    run(*rex, "split", "-s", session, "-b", anchor, "--split=below", "--ratio", "24",
+    note(directory, "Agents preview   Ctrl+U scroll up   Ctrl+D scroll down")
+    run(*rex, "split", "-s", session, "-b", anchor, "--split=below", "--ratio", "12",
         "--label", "PR progress", "--focus=false", "--shell=none", "--", "tail", "-n", "50",
         "-f", str(directory / "progress"))
     command = shlex.quote(shutil.which("codex")) + " --sandbox workspace-write"

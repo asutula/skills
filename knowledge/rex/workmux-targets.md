@@ -3,7 +3,7 @@ type: Observation
 title: Target workmux agents in Rex
 description: "Which identifiers workmux accepts for status, wait and send in a dedicated Rex session."
 tags: [explanation]
-generated: { by: agent/codex, at: "2026-12-19T18:48:45Z" }
+generated: { by: agent/codex, at: "2026-12-19T19:33:06Z" }
 status: stable
 code_refs: [skills/workmux-pr-loop/scripts/team.py, skills/workmux-pr-loop/scripts/loop.py]
 sources:
@@ -19,6 +19,8 @@ Workmux 0.1.287 accepted a full Rex block ID for `send` and `capture`. Passing t
 For a background caller, the block created for the dashboard provided a known session anchor. Setting `REX_BLOCK` to this anchor and `REX_SERVER` to the local endpoint let workmux open agent tabs without changing focus. The session dashboard showed those agents and excluded a second session on the same server.[^probe]
 
 For an OpenSpec proposal, `add --headless --json` returned the worktree path and handle before an agent started. Workmux normalized underscores in a supplied name. Lowercase letters, digits and single hyphens preserved the chosen handle. In a fresh checkout, `open --prompt` then started the agent without creating a local `.workmux` directory. Check that any result files are ignored before dispatch.[^probe]
+
+The Agents preview follows the bottom of the captured terminal. On a 96-row test screen with output ending at row 47 and a footer at row 89, the default preview in a 72-row dashboard showed only the footer. Ctrl+U scrolled back to the messages. A 75% preview in an 83-row dashboard showed the last nine messages automatically. In a 20-row dashboard, 75% left room for three agent rows while 80% left room for two.[^probe]
 
 The [repository checks](../shared/repository-checks.md) use simulated dispatch. Repeat the private server exercise when changing backends or updating workmux. Check real Codex hook availability separately.
 

@@ -14,7 +14,8 @@ worktree, Rex tab and continuing Codex conversation.
 
 Use a trusted target repository. Check its instructions, the github.com origin,
 the intended base and the active GitHub account. Scope authorization to the
-requested prompt, agent use, pushing a new branch and publishing PR discussions.
+requested prompt, agent use, pushing a new branch, publishing PR discussions
+and resolving the team's own review threads.
 A request to run this full workflow covers those operations. A preview or a
 request to explain the skill does not. Never merge.
 
@@ -42,9 +43,12 @@ copies. Account for any required setup in the assignment.
 
 Save the printed run directory as `run`. Tell the user the Rex session name
 and ID. The **Team** tab shows the session's live workmux dashboard, selected
-agent preview and PR milestones below. Select rows for a preview or visit
-the role tabs. Leave the dashboard running. A new session preserves the user's
-existing focus. Never infer the calling pane from the environment.
+agent preview and PR milestones below. The preview follows the bottom of
+the terminal. If only the Codex footer is visible, focus the **Agents**
+list and press Ctrl+U to scroll up or Ctrl+D to scroll down. Open a role
+tab in Rex for the full conversation. Leave the dashboard running.
+A new session preserves the user's existing focus. Never infer the calling
+pane from the environment.
 
 ## OpenSpec mode
 
@@ -72,7 +76,8 @@ implementation after each fix. Stop for the developer if the agreement needs
 revision. During **review-N**, both reviewers have the original proposal
 commit for comparison. Never publish a separate proposal PR.
 
-At **archive-N**, the active implementation has cleared both reviews and CI.
+At **archive-N**, the active implementation has cleared both reviews, all
+agent threads are resolved on GitHub and CI has cleared.
 Read the archive instructions returned by status. Follow the project's
 lifecycle actions in the coder checkout, checking acceptance, exceptions and
 knowledge references as applicable. Stop on any unresolved prerequisite.
@@ -100,14 +105,16 @@ and archive. At handoff include the change name and archived path.
    diff and commit there with `git -C "$coder" commit -m "$title"`.
    Keep .workmux files private. Check that every comment gets a substantive
    reply. A supported disagreement can use a reply alone if no checks are failing.
-3. At **review-N**, inspect both independent verdicts and confirm that each
-   requested change targets a relevant diff line. If a result needs correction,
+3. At **review-N**, inspect both independent verdicts, each thread decision
+   and its public explanation. Confirm each new finding targets a relevant
+   diff line. If a result needs correction,
    ask its author for a corrected result before advancing. Never manufacture a
    decision or edit a worker's result.
 4. Run `python3 "$loop" advance "$run" "$stage"` once with the exact stage
    reported by status, e.g. `code-1`. Then return to step 1. Code stages push,
    open one draft or post replies in the original threads, and dispatch both
-   reviewers. Review stages submit two GitHub reviews with inline comments.
+   reviewers. Review stages publish thread decisions and submit two GitHub
+   reviews with inline comments for new findings.
    The same coder receives any requests and failed checks together. Each
    new revision needs fresh reviews and checks.
 5. At **checks-N**, the reviews are already posted. While only pending checks
@@ -119,6 +126,27 @@ and archive. At handoff include the change name and archived path.
    The agents share the author's gh login. Their labeled COMMENT reviews
    express agent decisions and do not count as GitHub branch-protection
    approvals. Leave human discussions, merge and cleanup to their owners.
+
+## GitHub review threads
+
+Each reviewer owns the threads they started. Require an explicit decision
+for every original comment ID in their assignment after checking the reply,
+current code and tests. The runner publishes each decision through the
+caller's GitHub account. That account needs permission to resolve threads.
+
+- `resolve` closes the matching GitHub thread and records the reviewer's
+  explanation in their review. A coder reply or approval alone cannot close it.
+- `keep_open` posts the reviewer's follow-up on the same thread and requires
+  changes. Send that issue back to the coder under its original ID, even if
+  the diff line is outdated. Reserve new inline comments for new findings.
+
+Check `open_threads` and `resolved` in status. The runner verifies tracked
+threads on GitHub before archive, handoff and resumed ready reports. Leave
+human and unrelated threads alone. Stop on an unexpected reply, missing
+thread, reopened discussion or failed resolution. Inspect the linked thread
+with its original reviewer before recovery. Never infer closure or replay
+partial writes. For older runs without thread history, reconcile prior
+findings with their reviewers before reporting any handoff.
 
 ## GitHub checks
 

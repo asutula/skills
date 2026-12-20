@@ -15,6 +15,7 @@ import loop
 import plan
 import pull
 import team
+import threads
 sys.path.pop(0)
 
 
@@ -38,22 +39,52 @@ class LoopFixture(unittest.TestCase):
         self.base = self.git("rev-parse", "HEAD")
         self.state = dict(repo="test/export", remote=self.remote, head=self.base, base="main",
                           base_sha=self.base, team=dict(members={}), stage="code-1",
-                          requests=[], prompt="Export {{csv}}\nInclude empty exports")
+                          requests=[], resolved=[], prompt="Export {{csv}}\nInclude empty exports")
         self.members = self.state["team"]["members"]
         self.draft = True
         self.posts = []
         self.answers = []
+        self.discussions = {}
+        self.mutations = []
+        self.add_thread(1)  # An unrelated human discussion on the first page.
         self.turns = []
         self.head_override = None
         self.checks = []
         self.checked_heads = []
         stack.enter_context(patch.object(checks, "run", self.graphql))
+        stack.enter_context(patch.object(threads, "run", self.thread_api))
         stack.enter_context(patch.object(pull, "origin", return_value=(self.remote, "test/export")))
         stack.enter_context(patch.object(pull, "api", self.api))
         stack.enter_context(patch.object(pull, "run", self.command))
         stack.enter_context(patch.object(loop, "run", self.command))
         stack.enter_context(patch.object(loop, "dispatch", self.dispatch))
         stack.enter_context(patch.object(loop, "activity", lambda _: dict.fromkeys(self.members, "done")))
+
+    def add_thread(self, number):
+        self.discussions[number] = dict(id=f"thread-{number}", viewerCanResolve=True,
+                                        isResolved=False, root=dict(nodes=[dict(id=f"root-{number}")]),
+                                        latest=dict(nodes=[dict(id=f"root-{number}")]))
+
+    def thread_api(self, *args, data):
+        self.assertIn("graphql", args)
+        body = json.loads(data)
+        variables = body["variables"]
+        if "resolveReviewThread" in body["query"]:
+            target = variables["thread"]
+            self.mutations.append(target)
+            thread = next(t for t in self.discussions.values() if t["id"] == target)
+            self.assertFalse(thread["isResolved"])
+            thread["isResolved"] = True
+            return json.dumps(dict(data=dict(resolveReviewThread=dict(thread=thread))))
+        self.assertIn("reviewThreads", body["query"])
+        self.assertEqual((variables["owner"], variables["repo"], variables["number"]),
+                         ("test", "export", 9))
+        start = int(variables["after"] or 0)
+        nodes = list(self.discussions.values())
+        page = dict(nodes=nodes[start:start + 1], totalCount=len(nodes),
+                    pageInfo=dict(hasNextPage=start + 1 < len(nodes), endCursor=str(start + 1)))
+        pr = dict(headRefOid=self.state["head"], reviewThreads=page)
+        return json.dumps(dict(data=dict(repository=dict(pullRequest=pr))))
 
     def graphql(self, *args, data):
         self.assertIn("graphql", args)
@@ -71,7 +102,9 @@ class LoopFixture(unittest.TestCase):
 
     def approve(self):
         for role in team.REVIEWERS:
-            self.write(role, verdict="approve", comments=[])
+            decisions = {str(c["id"]): dict(action="resolve", body="Verified on the revised head")
+                         for c in self.state["requests"] if c["role"] == role}
+            self.write(role, verdict="approve", comments=[], threads=decisions)
         self.advance()
 
     def git(self, *args, cwd=None):
@@ -109,13 +142,20 @@ class LoopFixture(unittest.TestCase):
             self.posts.append(post)
             return post
         if path.endswith("/replies"):
-            self.assertEqual(path, "/pulls/9/comments/77/replies")
+            number = int(path.split("/")[4])
             self.answers.append(kwargs["body"])
-            return dict(in_reply_to_id=77, html_url="reply")
+            node = f"reply-{len(self.answers)}"
+            self.discussions[number]["latest"] = dict(nodes=[dict(id=node)])
+            return dict(in_reply_to_id=number, html_url=f"reply/{number}", node_id=node)
         index = int(path.split("/")[4])
         if path.endswith("/comments?per_page=100"):
-            return [dict(id=77, html_url="finding", path=c["path"], body=c["body"])
-                    for c in self.posts[index]["comments"]]
+            posted = []
+            for c in self.posts[index]["comments"]:
+                number = 76 + len(self.discussions)
+                self.add_thread(number)
+                posted.append(dict(id=number, node_id=f"root-{number}", html_url=f"finding/{number}",
+                                   path=c["path"], body=c["body"]))
+            return posted
         return self.posts[index]
 
     def write(self, role, **fields):
@@ -145,6 +185,135 @@ class WorkmuxLoop(LoopFixture):
         super().setUp()
         loop.launch(self.folder, self.state)
 
+    def test_WMX_13_partial_fix_and_followup_on_original_thread(self):
+        self.code("empty")
+        self.write("behavior", verdict="approve", comments=[])
+        self.write("failure", verdict="request_changes", comments=[
+            dict(path="csv.txt", line=1, side="RIGHT", body=body)
+            for body in ("Include header", "Quote fields")])
+        self.advance()
+        self.code("header", **{"77": "Added header", "78": "Should be fine"})
+        self.assertNotIn("Quote fields", self.turns[-2][2])
+        self.assertIn("Should be fine", self.turns[-1][2])
+        self.assertEqual(self.mutations, [])
+        self.write("behavior", verdict="approve", comments=[])
+        self.write("failure", verdict="request_changes", comments=[], threads={
+            "77": dict(action="resolve", body="The first row contains the header"),
+            "78": dict(action="keep_open", body="Still fails on embedded commas")})
+        self.advance()
+        self.assertEqual(self.mutations, ["thread-77"])
+        self.assertIn("first row", self.posts[-1]["body"])
+        self.assertIn("embedded commas", self.answers[-1])
+        self.assertIn("embedded commas", self.turns[-1][2])
+        self.assertEqual([item["id"] for item in self.state["requests"]], [78])
+        self.assertFalse(self.discussions[78]["isResolved"])
+        self.assertEqual(len(self.discussions), 3)
+        self.assertTrue(self.draft)
+        self.state = json.loads((self.folder / "run.json").read_text())
+        self.code("quoted header", **{"78": "Quoted commas"})
+        self.approve()
+        self.assertEqual(self.mutations, ["thread-77", "thread-78"])
+        self.assertFalse(self.discussions[1]["isResolved"])
+        self.assertEqual(self.state["stage"], "ready")
+
+    def test_WMX_14_only_owner_can_decide_and_must_decide(self):
+        self.code("empty")
+        self.request_fix()
+        self.code("header", **{"77": "Added header"})
+        for behavior, failure, error in [
+                ({}, {}, "failure thread decisions"),
+                ({"77": dict(action="resolve", body="OK")}, {}, "behavior thread decisions"),
+                ({}, {"77": dict(action="keep_open", body="Unfixed")}, "Inconsistent"),
+                ({}, {"77": dict(action="resolve", body=" ")}, "empty text")]:
+            self.write("behavior", verdict="approve", comments=[], threads=behavior)
+            self.write("failure", verdict="approve", comments=[], threads=failure)
+            with self.assertRaisesRegex(ValueError, error):
+                self.advance()
+        self.assertEqual(len(self.posts), 2)
+        self.assertEqual(self.mutations, [])
+        self.assertTrue(self.draft)
+
+    def test_WMX_13_same_line_two_reviewers_and_external_reply(self):
+        self.code("empty")
+        for role in team.REVIEWERS:
+            self.write(role, verdict="request_changes", comments=[
+                dict(path="csv.txt", line=1, side="RIGHT", body="Include header")])
+        self.advance()
+        with patch.dict(self.discussions[78], latest=dict(nodes=[dict(id="human")])):
+            with self.assertRaisesRegex(ValueError, "Thread changed"):
+                self.code("header", **{"77": "Fixed behavior", "78": "Fixed regression"})
+        self.assertEqual(self.answers, [])
+        self.advance()
+        self.assertIn("Fixed behavior", self.turns[-2][2])
+        self.assertNotIn("Fixed regression", self.turns[-2][2])
+        self.assertIn("Fixed regression", self.turns[-1][2])
+        self.assertNotIn("Fixed behavior", self.turns[-1][2])
+        self.approve()
+        self.assertEqual([(c["role"], c["id"]) for c in self.state["resolved"]],
+                         [("behavior", 77), ("failure", 78)])
+        self.assertEqual(self.mutations, ["thread-77", "thread-78"])
+
+    def test_WMX_15_remote_errors_and_unreviewed_replies(self):
+        self.code("empty")
+        self.request_fix()
+        self.code("header", **{"77": "Added header"})
+        target = self.discussions[77]
+        for change, error in [
+                (dict(viewerCanResolve=False), "Cannot resolve"),
+                (dict(isResolved=True), "unexpectedly closed"),
+                (dict(root=dict(nodes=[])), "Missing"),
+                (dict(latest=dict(nodes=[dict(id="human")])), "changed since")]:
+            with patch.dict(target, change), self.assertRaisesRegex(ValueError, error):
+                self.approve()
+        with patch.object(threads, "run", return_value='{"errors":[{"message":"denied"}]}'):
+            with self.assertRaisesRegex(ValueError, "could not confirm"):
+                self.approve()
+        self.assertEqual(self.mutations, [])
+        self.assertEqual(len(self.posts), 2)
+        self.assertTrue(self.draft)
+        self.approve()
+        self.assertEqual(self.mutations, ["thread-77"])
+
+    def test_WMX_15_failed_resolution_receipt_never_replays(self):
+        self.code("empty")
+        self.request_fix()
+        self.code("header", **{"77": "Added header"})
+
+        def unconfirmed(*args, data):
+            result = self.thread_api(*args, data=data)
+            if "resolveReviewThread" in data:
+                return json.dumps(dict(data=dict(resolveReviewThread=dict(thread=None))))
+            return result
+
+        with patch.object(threads, "run", unconfirmed):
+            with self.assertRaisesRegex(ValueError, "Unconfirmed resolution"):
+                self.approve()
+        self.state = json.loads((self.folder / "run.json").read_text())
+        with self.assertRaisesRegex(ValueError, "unexpectedly closed|Already attempted"):
+            self.advance()
+        self.assertEqual(self.mutations, ["thread-77"])
+        self.assertTrue(self.draft)
+
+    def test_WMX_15_reopened_during_checks_and_after_ready(self):
+        self.code("empty")
+        self.request_fix()
+        self.code("header", **{"77": "Added header"})
+        self.checks = [dict(__typename="StatusContext", context="lint", state="PENDING",
+                            description=None, targetUrl=None)]
+        self.approve()
+        self.assertEqual(self.state["stage"], "checks-2")
+        self.checks = []
+        with patch.dict(self.discussions[77], isResolved=False):
+            with self.assertRaisesRegex(ValueError, "reopened"):
+                self.advance()
+        self.assertTrue(self.draft)
+        self.advance()
+        self.state = json.loads((self.folder / "run.json").read_text())
+        self.discussions[77]["isResolved"] = False
+        with self.assertRaisesRegex(ValueError, "reopened"):
+            loop.inspect(self.state, False)
+        self.assertEqual(self.mutations, ["thread-77"])
+
     def test_WMX_01_02_03_retry_and_handoff(self):
         self.assertEqual([r for r, _, _ in self.turns], ["coder"])
         self.assertIn(json.dumps(self.state["prompt"]), self.turns[0][2])
@@ -161,9 +330,9 @@ class WorkmuxLoop(LoopFixture):
         self.assertNotEqual(first, last)
         self.assertEqual([(r, h) for r, h, _ in self.turns[-2:]],
                          [("behavior", last), ("failure", last)])
-        for role in team.REVIEWERS:
-            self.write(role, verdict="approve", comments=[])
-        self.advance()
+        self.approve()
+        self.assertEqual(self.mutations, ["thread-77"])
+        self.assertFalse(self.discussions[1]["isResolved"])
         self.assertEqual([p["commit_id"] for p in self.posts], [first, first, last, last])
         self.assertEqual(self.state["approvals"], {"behavior": "review-2", "failure": "review-3"})
         self.assertFalse(self.draft)
@@ -543,6 +712,10 @@ Export SHALL include the header.
         self.code("fixed header", **{"77": "Updated header"})
         self.approve()
         self.assertTrue(self.state["stage"].startswith("archive-"))
+        with patch.dict(self.discussions[77], isResolved=False):
+            with self.assertRaisesRegex(ValueError, "reopened"):
+                self.advance()
+        self.assertTrue(self.tasks.is_file())
         self.advance()
         self.approve()
         self.assertEqual(self.state["stage"], "ready")

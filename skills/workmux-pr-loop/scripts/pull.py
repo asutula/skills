@@ -5,6 +5,7 @@ import re
 import time
 
 import checks
+import threads
 from team import REVIEWERS, note, require, run
 
 
@@ -60,6 +61,13 @@ def verify(state, draft=True, previous=None):
         time.sleep(2)
 
 
+def reply_to(state, item, author, body):
+    sent = api(state["repo"], f"{state['pull']}/comments/{item['id']}/replies",
+               body=f"**{author} · {state['head'][:10]}**\n\n{body}")
+    require(sent["in_reply_to_id"] == item["id"] and sent["node_id"], "Unexpected reply target")
+    return sent
+
+
 def publish(directory, state, result, head):
     repo = state["repo"]
     branch = state["team"]["members"]["coder"]["branch"]
@@ -81,14 +89,14 @@ def publish(directory, state, result, head):
     verify(state, previous=previous)
     for item in state["requests"]:
         reply = result["replies"][str(item["id"])]
-        sent = api(repo, f"{state['pull']}/comments/{item['id']}/replies",
-                   body=f"**Coder · {head[:10]}**\n\n{reply}")
-        require(sent["in_reply_to_id"] == item["id"], "Unexpected reply target")
-        item.update(reply=reply, reply_url=sent["html_url"])
+        sent = reply_to(state, item, "Coder", reply)
+        item.update(reply=reply, reply_url=sent["html_url"], reply_node=sent["node_id"])
         note(directory, f"Coder replied   {sent['html_url']}")
 
 
 def verify_approvals(state):
+    require(not state["requests"], "Outstanding reviewer requests")
+    threads.verify(state)
     reviews = state["reviews"]
     require(reviews.keys() == REVIEWERS.keys()
             and len({r["id"] for r in reviews.values()}) == len(REVIEWERS),
@@ -101,7 +109,7 @@ def verify_approvals(state):
                 f"{role} approval changed on GitHub")
 
 
-def review(directory, state, results):
+def review(directory, state, results, pending):
     repo, pull, head = state["repo"], state["pull"], state["head"]
     requests, approvals = [], {}
     for role in REVIEWERS:
@@ -110,6 +118,22 @@ def review(directory, state, results):
         verdict = result["verdict"]
         label = "Approved" if verdict == "approve" else "Changes requested"
         body = f"**{role.title()} agent · {label} · {head}**\n\n{result['body']}"
+        for item in state["requests"]:
+            if item["role"] != role:
+                continue
+            key = str(item["id"])
+            decision = result["threads"][key]
+            reason = decision["body"]
+            if decision["action"] == "resolve":
+                threads.resolve(directory, state, item, pending[key])
+                body += f"\n\nResolved [thread {key}]({item['url']}) · {reason}"
+            else:
+                sent = reply_to(state, item, f"{role.title()} agent", reason)
+                requests.append(dict(item, followup=reason, followup_url=sent["html_url"],
+                                     followup_node=sent["node_id"]))
+                note(directory, f"{role} kept open   {sent['html_url']}")
+        if result.get("threads"):
+            verify(state)
         comments = [dict(c, body=f"**{role.title()} agent · {i}**\n\n{c['body']}")
                     for i, c in enumerate(result["comments"], 1)]
         # The agent team shares the author's login. Record each verdict in a submitted review.
@@ -121,7 +145,7 @@ def review(directory, state, results):
         note(directory, f"{role}   {label}   {receipt['html_url']}")
         if verdict == "approve":
             approvals[role] = dict(id=receipt["id"], body=body, link=receipt["html_url"])
-        else:
+        elif comments:
             posted = api(repo, path + "/comments?per_page=100")
             require(len(posted) == len(comments), f"Inspect missing inline comments for {role}")
             # The list endpoint may only return diff positions. Recover our exact anchors
@@ -131,7 +155,8 @@ def review(directory, state, results):
                 original = by_body.pop(c["body"].replace("\r\n", "\n"), None)
                 require(original and original["path"] == c["path"] and not c.get("in_reply_to_id"),
                         "Unexpected inline comment. Inspect the posted review")
-                requests.append(dict(original, role=role, id=c["id"], url=c["html_url"]))
+                require(c["node_id"] and type(c["id"]) is int, "Missing GitHub comment identity")
+                requests.append(dict(original, role=role, id=c["id"], node=c["node_id"], url=c["html_url"]))
     verify(state)
     state["requests"] = requests
     state["reviews"] = approvals
@@ -139,6 +164,7 @@ def review(directory, state, results):
 
 def ready(directory, state):
     require(not state["requests"], "Outstanding reviewer requests")
+    threads.verify(state)
     report = state["checks"]
     require(report["head"] == state["head"] and not report["pending"] and not report["failed"],
             "Current PR checks have not cleared")

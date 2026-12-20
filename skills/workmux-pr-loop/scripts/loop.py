@@ -13,6 +13,7 @@ from uuid import uuid4
 import checks
 import plan
 import pull
+import threads
 from team import REVIEWERS, activity, dashboard, dispatch, mux, note, require, run
 
 
@@ -43,12 +44,18 @@ out of public messages. Check failures have no comment IDs and need no thread re
     else:
         job = f"""Independently review the full PR with git diff {state['base_sha']}...{head}
 and inspect related code and tests. {REVIEWERS[role]}
-Recheck your previous requests and the coder's replies. Treat the repository as read-only
-except for the result file. Give a supported verdict. Use request_changes for concrete
-blocking issues and one inline comment per issue. Choose a relevant line in the PR diff,
-RIGHT for new lines or LEFT for deletions. Explain impact and what would fix it. Re-raise
-unfixed issues at current coordinates. Use approve with comments=[] only if satisfied."""
+Treat the repository as read-only except for the result file. Recheck every finding in
+your review context against the current code, tests and coder reply. Decide each of your
+own threads by original numeric comment ID. Use action "resolve" only when satisfied,
+with a public body explaining the evidence. Otherwise use "keep_open" with a specific
+public follow-up for the coder. The caller executes your decisions on GitHub.
+Use comments only for NEW blockers, one inline comment per issue. Choose a relevant line
+in the PR diff, RIGHT for new lines or LEFT for deletions. Explain impact and remedy.
+Use request_changes for any keep_open or new blocker. Use approve with comments=[] only
+when all your threads are resolved and you are satisfied. Use threads={{}} if none."""
         sample = {"verdict": "request_changes", "body": "review rationale",
+                  "threads": {str(c["id"]): {"action": "keep_open", "body": "what remains"}
+                              for c in prior},
                   "comments": [{"path": "relative/path", "side": "RIGHT", "line": 1, "body": "..."}]}
     if "change" in state:
         job += plan.assignment(state, role)
@@ -91,9 +98,19 @@ def result(state, role):
             check_text(reply)
     else:
         comments = data["comments"]
+        decisions = data.get("threads", {})
+        expected = {str(c["id"]) for c in state["requests"] if c["role"] == role}
+        require(isinstance(decisions, dict) and decisions.keys() == expected,
+                f"Expected {role} thread decisions for exactly {sorted(expected)}")
+        blocking = False
+        for decision in decisions.values():
+            require(isinstance(decision, dict) and decision.keys() == {"action", "body"}
+                    and decision["action"] in ("resolve", "keep_open"), "Invalid thread decision")
+            check_text(decision["body"])
+            blocking = blocking or decision["action"] == "keep_open"
         require(isinstance(comments, list) and len(comments) <= 100
-                and data["verdict"] == ("request_changes" if comments else "approve"),
-                f"Inconsistent {role} verdict and inline comments")
+                and data["verdict"] == ("request_changes" if comments or blocking else "approve"),
+                f"Inconsistent {role} verdict, threads and inline comments")
         for c in comments:
             require(c.keys() == {"path", "side", "line", "body"} and c["side"] in ("LEFT", "RIGHT")
                     and type(c["line"]) is int and c["line"] > 0, "Invalid diff anchor")
@@ -146,7 +163,7 @@ def start(args):
     activity(team)
     note(directory, f"{repo}   →   {base} @ {sha[:10]}")
     state = dict(root=str(Path.cwd()), remote=remote, repo=repo, base=base, base_sha=sha,
-                 head=sha, prompt=prompt, team=team, requests=[], stage="code-1")
+                 head=sha, prompt=prompt, team=team, requests=[], resolved=[], stage="code-1")
     if args.change:
         state["change"] = args.change
         plan.transfer(directory, state)
@@ -157,6 +174,7 @@ def summary(state):
     print(json.dumps(dict(stage=state["stage"], head=state["head"], url=state.get("url"),
                           change=state.get("change"), proposal=state.get("proposal"),
                           archive=state.get("archive"),
+                          resolved=state["resolved"], open_threads=[c["url"] for c in state["requests"]],
                           approvals=state.get("approvals"), checks=state.get("checks"),
                           team=state["team"]), indent=2))
 
@@ -177,6 +195,7 @@ def inspect(state, wait):
             time.sleep(15)
             pull.verify(state)
             state["checks"] = checks.read(state)
+        threads.verify(state)
         summary(state)
         if state["stage"].startswith("archive-"):
             print(json.dumps(plan.archive_instructions(state), indent=2))
@@ -230,6 +249,8 @@ def after_reviews(directory, state, number):
     if not state["requests"]:
         pull.verify_approvals(state)
         pull.verify_tip(state)
+    else:
+        threads.verify(state)
     report = checks.read(state)
     pull.verify(state)
     state["checks"] = report
@@ -297,14 +318,18 @@ def advance(directory, state, stage):
         pull.verify_tip(state)
     if "pull" in state:
         pull.verify(state)
+        if phase == "code":
+            threads.verify(state)
     try:
         if phase in ("checks", "archive"):
             return after_reviews(directory, state, number)
+        if phase == "review":
+            pending = threads.verify(state, results)
         claim(directory, stage)
         if phase == "code":
             publish_revision(directory, state, number, tip, results["coder"])
         elif phase == "review":
-            pull.review(directory, state, results)
+            pull.review(directory, state, results, pending)
             state["stage"] = f"checks-{number}"
             save(directory, state)
             after_reviews(directory, state, number)
@@ -332,6 +357,9 @@ def main():
         start(args)
         return
     state = json.loads((args.directory / "run.json").read_text())
+    require("resolved" in state or state["stage"] in ("code-1", "review-1"),
+            "This run predates thread tracking. Reconcile earlier reviews on GitHub before handoff")
+    state.setdefault("resolved", [])
     require(Path.cwd() == Path(state["root"]), f"Run from {state['root']}")
     if args.action == "status":
         inspect(state, args.wait)

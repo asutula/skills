@@ -21,12 +21,27 @@ The caller SHALL publish targeted requests, obtain coder replies and send the re
 - **THEN** the coder receives the finding, replies on that thread and both reviewers inspect the updated revision before handoff
 
 #### Scenario: WMX-03 Verify handoff
-- **WHEN** both reviewers approve the same current revision and no checks are outstanding
+- **WHEN** both reviewers approve the same current revision, all agent threads are resolved and no checks are outstanding
 - **THEN** the caller receives the open PR link, commit and two review links for human review
 
 #### Scenario: WMX-04 Reject incomplete evidence
 - **WHEN** feedback is missing, the PR moves during review or a reviewer has yet to approve
 - **THEN** the skill withholds human handoff and identifies the outstanding step or discrepancy
+
+### Requirement: Reviewer-owned GitHub threads
+Only the reviewer who raised a finding SHALL decide whether to resolve it after checking the coder's reply and current revision. The caller SHALL publish those decisions in the original GitHub threads and verify resolution before archive or human handoff. Unrelated discussions remain untouched.
+
+#### Scenario: WMX-13 Resolve individual findings
+- **WHEN** a reviewer accepts one fix and still needs work on another
+- **THEN** the caller resolves only the accepted thread on GitHub and returns the follow-up to the coder in the original open thread
+
+#### Scenario: WMX-14 Require the original reviewer's decision
+- **WHEN** a decision is missing, comes from the wrong reviewer or contradicts an approval
+- **THEN** the caller rejects the result before posting reviews or resolving threads
+
+#### Scenario: WMX-15 Confirm GitHub resolution
+- **WHEN** an agent thread is missing, reopened or cannot be verified as resolved on GitHub
+- **THEN** the caller withholds archive and ready status, including on resume, and reports the discrepancy
 
 ### Requirement: PR checks as coder feedback
 The orchestrator SHALL inspect GitHub check runs and commit statuses for the current PR head and send failures to the coder alongside reviewer requests. Pending, failed or unverifiable checks SHALL prevent handoff. Skipped and neutral checks and a confirmed absence of reported checks do not block handoff.

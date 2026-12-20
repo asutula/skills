@@ -21,10 +21,12 @@ workmux dashboard and PR activity, or jump into a role's tab.
 
 The caller opens a draft and sends inline requests and failing GitHub checks
 back to the coder together. Both reviewers check each revision. Their verdicts
-appear under your GitHub account as labeled reviews. The caller marks the PR
-ready when both approve the same commit and no reported checks are pending
-or failing. Skipped and neutral checks allow handoff, as does a repository
-with no reported checks. The PR stays open for you.
+appear under your GitHub account as labeled reviews. Each reviewer decides
+which of their own findings to resolve. The caller closes those threads on
+GitHub and posts any follow-ups in the original discussions. Handoff requires
+both reviewers to approve the same commit, all agent threads to be resolved
+and no pending or failing checks. Skipped and neutral checks allow handoff,
+as does a repository with no reported checks. The PR stays open for you.
 
 ### Start with an OpenSpec proposal
 
