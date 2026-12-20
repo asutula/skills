@@ -61,6 +61,23 @@ def dashboard(directory, name):
     return dict(server=server, session=session, anchor=anchor, members={})
 
 
+def rename_orchestrator(directory, team, pane, change):
+    """A full Rex block ID also selects the session containing that pane."""
+    rex = ["rex", "-S", team["server"]]
+    try:
+        require(pane.startswith("block:"), "Expected a full Rex pane ID")
+        view = json.loads(run(*rex, "window", "ls", "-s", pane, "--json"))
+        session = view["session_id"]
+        windows = [w["window_id"] for w in view["windows"] for layer in w["layers"]
+                   for block in layer["blocks"] if block["block_id"] == pane]
+        require(session != team["session"] and len(windows) == 1,
+                "Could not verify the caller outside the Team session")
+        run(*rex, "window", "rename", "-s", session, windows[0], change)
+    except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError, KeyError, TypeError) as error:
+        # The coder is already running. A label failure must never prompt a second launch.
+        note(directory, f"Could not rename the orchestrator tab. {error}")
+
+
 def mux(team, *args):
     env = dict(os.environ, REX_SERVER=team["server"], REX_BLOCK=team["anchor"])
     for key in ("TMUX", "TMUX_PANE", "ZELLIJ", "KITTY_WINDOW_ID", "WEZTERM_PANE"):

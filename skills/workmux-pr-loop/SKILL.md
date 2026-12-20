@@ -59,9 +59,22 @@ Include hidden metadata. Check for private files and unrelated edits. Run
 the project's workflow check if present and read the apply instructions.
 Confirm the change is ready and resolve any scope questions before launch.
 
+Capture the orchestrator's own Rex pane ID from explicit caller context
+before launch. When available, append `--orchestrator-pane "$caller_pane"`
+to the command below. The runner uses the full block ID to rename the
+original tab after launch. If the pane is unknown, omit the flag. Never
+guess from focus, `REX_BLOCK`, `rex whoami` or the new Team session.
+
 ```sh
 python3 "$loop" start --change add-csv-export
 ```
+
+After a successful OpenSpec launch, set this orchestrator conversation's
+title to the exact change name, e.g. `add-csv-export`. In Codex use
+`set_thread_title` with only `title` so it targets the calling task.
+This also covers background callers whose tabs follow the task title.
+Keep the full name without a run suffix. Skip naming for plain prompts.
+If naming fails, continue the existing run and report the limitation.
 
 Use `--prompt-file PATH` for extra constraints. This mode moves the selected
 pending changes. Workmux creates the coder branch and worktree, the runner

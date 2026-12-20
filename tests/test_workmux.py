@@ -19,6 +19,57 @@ import threads
 sys.path.pop(0)
 
 
+class OrchestratorTab(unittest.TestCase):
+    def start(self, home, *args):
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            stack.enter_context(patch.object(Path, "home", return_value=home))
+            stack.enter_context(patch.object(sys, "argv", ["loop.py", "start", *args]))
+            stack.enter_context(patch.object(sys, "stdin", io.StringIO("plain prompt")))
+            stack.enter_context(patch.object(loop.shutil, "which", return_value="tool"))
+            stack.enter_context(patch.object(loop, "run", return_value=str(Path.cwd())))
+            stack.enter_context(patch.object(pull, "origin", return_value=("url", "org/repo")))
+            stack.enter_context(patch.object(pull, "base_revision", return_value=("main", "abc")))
+            stack.enter_context(patch.object(loop, "dashboard", return_value=self.dashboard))
+            stack.enter_context(patch.object(loop, "activity"))
+            stack.enter_context(patch.object(plan, "transfer"))
+            launch = stack.enter_context(patch.object(loop, "launch"))
+            loop.main()
+            launch.assert_called_once()
+
+    dashboard = dict(server="unix:///test", session="session:team")
+    view = dict(session_id="session:source", active_window_id="window:other", windows=[
+        dict(window_id=f"window:{name}", layers=[dict(blocks=[dict(block_id=f"block:{name}")])])
+        for name in ("other", "caller")])
+
+    def test_WMX_16_full_name_on_caller_only(self):
+        change = "implement-a-change-longer-than-the-worktree-slug"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(team, "run") as rex:
+            rex.return_value = json.dumps(self.view)
+            self.start(Path(tmp), "--change", change, "--orchestrator-pane", "block:caller")
+            self.assertEqual(rex.call_count, 2)
+            rex.assert_called_with("rex", "-S", "unix:///test", "window", "rename",
+                                   "-s", "session:source", "window:caller", change)
+
+    def test_WMX_17_plain_prompt_or_unverified_pane(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(team, "run") as rex:
+            rex.return_value = json.dumps(self.view)
+            self.start(Path(tmp), "export", "--orchestrator-pane", "block:caller")
+            self.start(Path(tmp), "--change", "export")
+            rex.assert_not_called()
+            self.start(Path(tmp), "--change", "export", "--orchestrator-pane", "block:missing")
+            rex.return_value = json.dumps(dict(self.view, session_id="session:team"))
+            self.start(Path(tmp), "--change", "export", "--orchestrator-pane", "block:caller")
+            self.assertEqual([call.args[4] for call in rex.call_args_list], ["ls", "ls"])
+
+    def test_WMX_17_rename_failure_preserves_launch(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(team, "run") as rex:
+            rex.side_effect = [json.dumps(self.view), RuntimeError("closed window")]
+            self.start(Path(tmp), "--change", "export", "--orchestrator-pane", "block:caller")
+            log = next(Path(tmp).glob(".local/state/workmux-pr-loop/*/progress"))
+            self.assertIn("closed window", log.read_text())
+
+
 class LoopFixture(unittest.TestCase):
     def setUp(self):
         stack = contextlib.ExitStack()

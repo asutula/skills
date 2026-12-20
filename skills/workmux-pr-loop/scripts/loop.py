@@ -14,7 +14,7 @@ import checks
 import plan
 import pull
 import threads
-from team import REVIEWERS, activity, dashboard, dispatch, mux, note, require, run
+from team import REVIEWERS, activity, dashboard, dispatch, mux, note, rename_orchestrator, require, run
 
 
 def roles(state):
@@ -168,6 +168,8 @@ def start(args):
         state["change"] = args.change
         plan.transfer(directory, state)
     launch(directory, state)
+    if args.change and args.orchestrator_pane:
+        rename_orchestrator(directory, team, args.orchestrator_pane, args.change)
 
 
 def summary(state):
@@ -344,6 +346,7 @@ def main():
     begin = commands.add_parser("start", help="read a prompt on stdin and launch the coder")
     begin.add_argument("name", nargs="?")
     begin.add_argument("--change", help="transfer and apply a pending local OpenSpec change")
+    begin.add_argument("--orchestrator-pane", help="verified Rex block ID of the caller for --change")
     begin.add_argument("--prompt-file", type=Path, help="prompt or extra OpenSpec instructions")
     begin.add_argument("--base")
     status = commands.add_parser("status", help="inspect progress and proposed public text")
