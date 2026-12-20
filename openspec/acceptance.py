@@ -84,10 +84,36 @@ def validate_new_specs(change):
 def scope(change):
     openspec("validate", change, "--type", "change", "--strict")
     deltas = openspec("show", change, "--type", "change")["deltas"]
-    affected, digest, _ = contract_change(change, deltas, requirements)
+    affected, digest, updates = contract_change(change, deltas, requirements)
     check_owners(affected)
     validate_new_specs(change)
-    return affected, digest
+    return affected, digest, set(updates)
+
+
+def warn_overlaps(changes_by_requirement):
+    for (spec, title), names in sorted(changes_by_requirement.items()):
+        if len(names) > 1:
+            print(f"Warning: {spec} / {title} targeted by {', '.join(sorted(names))}. "
+                  "Reconcile scope and publication order in proposal Impact before archive.")
+
+
+def compare_active(change, targets):
+    names = {target: {change} for target in targets}
+    capabilities = {spec for spec, _ in targets}
+    for item in openspec("list")["changes"]:
+        other = item["name"]
+        folder = ROOT / "changes" / other / "specs"
+        if other == change or not any((folder / spec / "spec.md").is_file() for spec in capabilities):
+            continue
+        try:
+            deltas = openspec("show", other, "--type", "change")["deltas"]
+            _, _, updates = contract_change(other, deltas, requirements)
+        except (KeyError, ValueError) as error:
+            print(f"Warning: compare {change} with {other} manually. Could not read targets: {error}")
+            continue
+        for target in targets.intersection(updates):
+            names[target].add(other)
+    warn_overlaps(names)
 
 
 def contract_change(change, deltas, baseline):
@@ -226,7 +252,9 @@ def main():
     path = ROOT / "changes" / args.change / "acceptance.jsonl"
     if check_change(args.change)["preset"] != "behavioral":
         raise ValueError("Acceptance requires the behavioral preset")
-    affected, contract = scope(args.change)
+    affected, contract, targets = scope(args.change)
+    if args.command == "scope" or (args.command == "check" and args.archive):
+        compare_active(args.change, targets)
     if args.command == "scope":
         for key, (spec, name, action) in affected.items():
             print(f"{key}: {action} — {spec} / {name}")

@@ -1,5 +1,7 @@
 # Spec Delta
 
+<!-- Use stable IDs or plain repository paths. Relative links can break when requirements merge. -->
+
 ## Purpose
 
 <!-- New capabilities only. Describe the caller's goal in at least 50 characters. -->

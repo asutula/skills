@@ -55,6 +55,7 @@ def main():
         raise ValueError(f"Missing shared instructions at {instructions}")
 
     os.environ["OPENSPEC_TELEMETRY"] = "0"
+    run(sys.executable, "-B", "openspec/change_links.py")
     for schema in ("spec-driven", "maintenance", "research"):
         run("openspec", "schema", "validate", schema)
     run("openspec", "validate", "--specs", "--strict")

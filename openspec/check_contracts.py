@@ -7,7 +7,7 @@ import shutil
 import sys
 import tempfile
 
-from acceptance import ROOT, check, contract_change, requirements, scenario_ids, scope
+from acceptance import ROOT, check, contract_change, requirements, scenario_ids, scope, warn_overlaps
 from workflow import check_change, check_collection, openspec, policy
 
 CHANGES = ROOT / "changes"
@@ -31,10 +31,14 @@ def check_research(path):
             raise ValueError(f"{path.name}: unknown OKF concept {concept}")
 
 
+def checklist_complete(info):
+    progress = info["progress"]
+    return progress["total"] > 0 and not progress["remaining"]
+
+
 def behavioral(path, info, archived=False):
     schema = info["schemaName"]
-    progress = info["progress"]
-    complete = progress["total"] > 0 and not progress["remaining"]
+    complete = checklist_complete(info)
     if archived and not complete:
         raise ValueError(f"{path.name}: archive requires a completed checklist")
     if schema == "spec-driven":
@@ -48,27 +52,39 @@ def behavioral(path, info, archived=False):
     return False
 
 
+def check_proposal(path, info, retired, proposed):
+    name = path.name
+    evidence = path / "acceptance.jsonl"
+    if not (path / "specs").exists() and not (path / "tasks.md").exists() and not evidence.exists():
+        print(f"{name}: planning, no contract yet")
+        return ()
+    affected, digest, targets = scope(name)
+    for key, (spec, title, _) in affected.items():
+        if key in retired:
+            raise ValueError(f"{name}: retired ID {key} reused")
+        if proposed.setdefault(key, (spec, title)) != (spec, title):
+            raise ValueError(f"{name}: conflicting proposals for {key}")
+    if checklist_complete(info):
+        check(evidence, affected, digest)
+    return targets
+
+
 def check_active(retired):
     proposed = {}
+    changes_by_requirement = defaultdict(set)
     for item in openspec("list")["changes"]:
         name = item["name"]
         path = CHANGES / name
         info = check_change(name)
-        if not behavioral(path, info):
+        if behavioral(path, info):
+            for target in check_proposal(path, info, retired, proposed):
+                changes_by_requirement[target].add(name)
+        else:
             openspec("validate", name, "--type", "change", "--strict")
-            continue
-        evidence = path / "acceptance.jsonl"
-        if not (path / "specs").exists() and not (path / "tasks.md").exists() and not evidence.exists():
-            print(f"{name}: planning, no contract yet")
-            continue
-        affected, digest = scope(name)
-        for key, (spec, title, _) in affected.items():
-            if key in retired:
-                raise ValueError(f"{name}: retired ID {key} reused")
-            if proposed.setdefault(key, (spec, title)) != (spec, title):
-                raise ValueError(f"{name}: conflicting proposals for {key}")
-        if item["totalTasks"] and item["completedTasks"] == item["totalTasks"]:
-            check(evidence, affected, digest)
+        if checklist_complete(info):
+            print(f"Warning: {name}: checklist complete, change still active. "
+                  "Follow 'Finish a change' in .starter/agent-instructions.md or report the hold.")
+    warn_overlaps(changes_by_requirement)
 
 
 def archived_changes():

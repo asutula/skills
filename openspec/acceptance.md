@@ -6,6 +6,11 @@ behavior. Sync as part of archive so the comparison remains available.
 
 ## Before implementation
 
+[Reconcile requirements](../.starter/agent-instructions.md#reconcile-behavioral-requirements)
+with published specs and related active work. Repeat on resume and after
+integration. Once deltas exist, use `python3 openspec/check_contracts.py`
+to spot shared targets in this checkout.
+
 Give each scenario a permanent ID in the heading, for example
 `#### Scenario: EXP-01 Retry after a lost response`. Use the ID in the test
 name, test metadata or manual verification task. A scenario's observable
@@ -51,6 +56,11 @@ python3 openspec/acceptance.py record add-export exception EXP-02 \
 ```
 
 ## Decide whether to archive
+
+Recheck the baseline and concurrent work before publication. Resolve conflicts
+and confirm any prerequisites have landed. A passing evidence check covers
+only the contract it evaluated. Review related obligations even when the
+checker reports no overlap.
 
 ```sh
 python3 openspec/acceptance.py check add-export --revision build-481

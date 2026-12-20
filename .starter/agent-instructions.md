@@ -51,10 +51,41 @@ Behavioral changes require a proposal, spec deltas and tasks. Follow the
 [task instructions](../openspec/schemas/spec-driven/schema.yaml) to decide
 whether a separate design note would help. Read `design.md` if present.
 
+In change artifacts, [cite stable references](../knowledge/shared/repository-checks.md#keep-change-references-stable)
+using OKF IDs, capability paths and requirement headings, scenario IDs,
+change names or plain repository paths in backticks. Keep relative Markdown
+links within the same change. Never use them in spec deltas, which also
+move into published specs. External URLs are fine.
+
+# Reconcile behavioral requirements
+
+Compare caller promises when proposing or revising behavior, before starting
+or resuming implementation, after a merge or rebase and again before archive.
+
+1. Read the relevant published specs and scenarios. Run `openspec list` and
+   inspect related active proposals and deltas, including plans without
+   deltas yet. Consider known work on other branches. Compare behavior even
+   across different headings or capabilities. Published specs remain the
+   baseline until archive.
+2. In the proposal's **Impact**, identify affected requirements by capability
+   and heading. Explain what changes or is superseded. For overlapping or
+   dependent changes, name them and resolve scope and publication order.
+   Independent changes can proceed in parallel.
+3. Preserve unaffected obligations. Explicitly modify, remove or rename
+   superseded requirements in the selected change's deltas. If the baseline
+   or assumptions shifted, reconcile the proposal, deltas, tasks and planned
+   checks. Reverify affected behavior and refresh stale evidence.
+4. Stop affected work and hold archive for unresolved contradictions or
+   unmet dependencies. Ask the user to resolve conflicting product intent.
+   Never edit another change without authorization. A
+   [shared target warning](../knowledge/shared/repository-checks.md#reconcile-overlapping-changes)
+   prompts review even when the plans are compatible.
+
 # Start or resume a change
 
 1. Run `python3 openspec/workflow.py check <name>` before resuming or
-   editing a change. Stop on failure. Review changed instructions and
+   editing a change. Stop on failure. For unsafe links, fix the reported
+   references and rerun the check. For workflow drift, review changed instructions and
    their effect on completed and pending work with the user. Record
    that review with `python3 openspec/workflow.py review <name> --by <reviewer> --note "<impact>"`.
    Never acknowledge changes automatically. Stop on any `lifecycleError`,
@@ -69,9 +100,31 @@ whether a separate design note would help. Read `design.md` if present.
 3. Review [durable knowledge](../knowledge/shared/maintain-knowledge.md)
    after substantial work. For behavioral changes follow
    [acceptance](../openspec/acceptance.md) before syncing.
-4. Route sync and archive requests through
-   `openspec instructions archive --change <name> --json` and its checks.
-   Stop on failed checks. Sync only as part of `openspec archive <name>`
-   for finished work. Never move the change by hand.
-   Run `python3 scripts/check.py` on the final tree. Report results, exceptions
-   and unresolved work. For a handoff, include the change name.
+4. After verifying the last task or resuming an `all_done` change,
+   [finish the selected change](#finish-a-change). Use the same procedure
+   for explicit sync or archive requests.
+
+# Finish a change
+
+During execution, continue through archive without asking for separate
+permission. Apply this only to the selected change. A read-only request,
+planning session or warning about another change does not authorize archive.
+
+1. Confirm the checklist is complete and the results still apply. For
+   behavioral work, [reconcile requirements](#reconcile-behavioral-requirements)
+   and verify the acceptance evidence. For maintenance,
+   verify the preserved contract and regression results. For research,
+   check the recorded outcome and its OKF references or the reason nothing
+   was retained. Reconcile durable knowledge for every preset.
+2. Keep the change active if verification or acceptance is outstanding,
+   a check fails, a review or required approval is pending, or the user
+   asks to wait. Report the change name, blocker and next step. Never
+   infer approval from completed tasks.
+3. Run `openspec instructions archive --change <name> --json` and follow
+   all applicable lifecycle actions in order. Stop on errors or a hold.
+   Once eligible, run `openspec archive <name> --yes`. Sync behavioral
+   specs only through archive. Never move a change by hand.
+4. Confirm the archive and any published spec changes. Run
+   `python3 scripts/check.py` on the final tree. Report the change name,
+   archive location, results, authorized exceptions and unresolved work.
+   Report any failure after archive explicitly.

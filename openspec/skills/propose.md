@@ -28,6 +28,8 @@ to Apply. An invitation to explore alone authorizes no writes.
    intended outcome. Resolve any mismatch between the requested schema
    and the outcome. Preserve the preset of an existing change.
    For new work, refresh step 2 with `--preset <name>` for that choice.
+   For behavioral work, [reconcile requirements](../../.starter/agent-instructions.md#reconcile-behavioral-requirements)
+   before writing the proposal. Record relevant overlap in **Impact**.
 
 4. **Start or resume**
 

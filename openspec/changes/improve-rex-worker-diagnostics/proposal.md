@@ -11,4 +11,8 @@ A developer watching a review sees the same “Tool failed” message for an int
 
 ## Impact
 
-This extends the pending `rex-agent-activity` and `rex-run-overview` contracts for `rex-pr-loop`. Existing team files, permissions and completion rules in `rex/worker-exits` and `rex/agent-reviews` stay intact. The separate `workmux-pr-loop` skill is outside this change.
+For `rex-pr-loop`, this extends the published `rex-agent-activity` requirement `Show agent activity` with safe tool outcomes in each role pane. Under `rex-run-overview` → `Show one run overview`, raw diagnostics remain available separately for each turn.
+
+Tool discovery preserves team settings and reviewer permissions under `rex-agent-activity` → `Select workers per role`. Tool outcomes remain informational. The checks in `rex-agent-activity` → `Verify worker results independently` and `rex-run-overview` → `Require evidence of completion` stay unchanged, consistent with `rex/worker-exits` and `rex/agent-reviews`.
+
+No published requirement is superseded. Both capabilities are already published and no other active change needs to land first. The separate `workmux-pr-loop` skill is outside this change.

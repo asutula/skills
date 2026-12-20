@@ -9,6 +9,9 @@ artifacts:
     requires: []
     instruction: |
       Run openspec list --specs and read relevant contracts with openspec show <id> --type spec.
+      Run openspec list and compare relevant active proposals and deltas
+      with the published baseline. Look for duplicated or contradictory
+      promises even when requirements have different headings.
       Keep small proposals to a few sentences. List each new or modified capability
       by path. Reuse existing paths and use kebab-case for new path segments.
       For work that preserves behavior, use the maintenance workflow.
@@ -44,7 +47,7 @@ artifacts:
       If a migration, cross-service change or other consequential trade-off
       needs explanation, write design.md beside tasks.md and link it from
       the checklist. Capture only the reasoning, risks and rollout choices
-      specific to this change. Link durable decisions in OKF.
+      specific to this change. Cite durable OKF decisions by ID.
       Order tasks by dependency. Give each checkbox an observable completion
       condition. Keep post-archive follow-up outside the tracked checklist.
 

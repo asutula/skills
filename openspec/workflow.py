@@ -9,6 +9,8 @@ import re
 import subprocess
 import sys
 
+from change_links import check_links
+
 ROOT = Path(__file__).resolve().parent
 PRESETS = {"behavioral": "spec-driven", "maintenance": "maintenance", "research": "research"}
 REQUIRED = {"apply": ["review-contract"], "archive": ["check-acceptance", "check-knowledge"]}
@@ -100,6 +102,7 @@ def check_change(name):
     if changed:
         raise ValueError(f"{name}: workflow changed in {', '.join(changed)}. "
                          "Review the diff and remaining tasks before running workflow.py review.")
+    check_links(path.parent)
     return info
 
 

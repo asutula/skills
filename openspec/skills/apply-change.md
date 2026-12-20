@@ -6,6 +6,9 @@ before editing. Stop on failure and follow the project review procedure.
 Use the existing schema and the pending tasks to determine what work belongs
 here. Read any design note alongside the context files. Follow project
 acceptance and knowledge requirements even when the CLI calls them advisory.
+For behavioral work, [reconcile requirements](../../.starter/agent-instructions.md#reconcile-behavioral-requirements)
+on start or resume, after integration and before archive, including on
+`all_done`. Hold publication for unresolved conflicts or dependencies.
 
 <!-- upstream: apply -->
 1. **Select the change**
@@ -46,9 +49,14 @@ acceptance and knowledge requirements even when the CLI calls them advisory.
    - If `state: "blocked"`: show the message and pause implementation. Skip lifecycle actions.
      - If `missingArtifacts` is non-empty: show the missing artifacts and the recovery step from the CLI’s `instruction` field. Keep the selected store on any follow-up command.
      - Otherwise, follow the CLI instruction to create or repair the schema-configured tracking file from existing planning artifacts. Do not assume another artifact is ready or start implementation while blocked.
-   - If `state: "all_done"`: report that all tracked tasks are complete and suggest review or verification as appropriate before archiving. Skip `lifecycle.before`. If `lifecycle.completed` is present, read every `contextFiles` path first, then handle it following `lifecycle.handling`. If `lifecycleError` is present, report it and finish.
-   - Otherwise: proceed to implementation
+<!-- end -->
 
+   - Stop on any `lifecycleError`. For `state: "all_done"`, read the context
+     and all context files below, skip apply's `lifecycle.before` and go
+     directly to step 7. The CLI's review reminder still applies.
+   - For `ready`, continue with implementation.
+
+<!-- upstream: context -->
    Treat `context` as a required prompt-level input. Read and consider it, and
    apply relevant project facts, conventions, and constraints while implementing.
    Treat `operationGuidance` as optional additive advice. Read and consider every
@@ -110,15 +118,14 @@ acceptance and knowledge requirements even when the CLI calls them advisory.
    - User interrupts
 <!-- end -->
 
-<!-- upstream: completion -->
-7. **On completion or pause, show status**
+7. **Finish the selected change or report a hold**
 
-   Display:
-   - Tasks completed this session
-   - Overall progress: "N/M tasks complete"
-   - If all done (the latest apply response has `state: "all_done"` on tracked schemas, or implementation finished without pausing on schemas without task tracking): report completion and suggest review or verification as appropriate before archiving. Then, if `lifecycle.completed` from Step 3 is present, handle it once following `lifecycle.handling`. If `lifecycleError` is present, report it and finish.
-   - If paused: explain why and wait for guidance. Do not handle `lifecycle.completed`.
-<!-- end -->
+   Report tasks completed this session and overall progress. If paused,
+   explain the blocker and next step. Leave the change active and skip
+   `lifecycle.completed`.
 
-Return to [the project archive procedure](../../.starter/agent-instructions.md#start-or-resume-a-change)
-for publication. Never run standalone sync or move a change by hand.
+   When the latest state is `all_done`, including on resume, handle
+   `lifecycle.completed` from step 3 once according to `lifecycle.handling`.
+   Stop on any error. Continue through [Finish a change](../../.starter/agent-instructions.md#finish-a-change)
+   without requesting separate archive approval. Respect pending checks,
+   reviews, required approvals and instructions to wait.

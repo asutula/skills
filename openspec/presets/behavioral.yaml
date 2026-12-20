@@ -2,13 +2,19 @@ schema: spec-driven
 context: 'Follow AGENTS.md and .starter/agent-instructions.md. Check the active workflow before resuming
   work.
 
-  Search OKF before planning. Cite durable concepts by ID so references survive archive.
+  Search OKF before planning. Cite OKF IDs, capability paths and headings, scenario IDs,
+
+  change names or plain repository paths in backticks. Use relative Markdown links only
+
+  within the same change and never in spec deltas. External URLs are fine.
 
   '
 rules:
   proposal:
-  - Identify the callers, intended outcomes and compatibility impact. Link relevant OKF decisions. Resolve
-    open product choices before implementation.
+  - Identify the callers, intended outcomes and compatibility impact. Cite relevant OKF decisions by ID.
+    Resolve open product choices before implementation.
+  - Reconcile published requirements and active proposals and deltas in Impact. Explain affected obligations,
+    overlaps and publication order. Published specs remain authoritative.
   specs:
   - Start each scenario title with a stable, project-wide ID and a space, e.g. "EXP-01 Retry after a lost
     response". Preserve IDs through edits and renames. Never recycle retired IDs.
@@ -24,11 +30,22 @@ operations:
       observed results and check acceptance.
     - Before completing the checklist, reconcile decisions, discoveries and invalidated assumptions using
       knowledge/shared/maintain-knowledge.md. Leave the bundle unchanged when nothing qualifies.
+    - After the last task or on resuming all_done, follow "Finish a change" in .starter/agent-instructions.md.
+      Keep work active for incomplete verification or acceptance, failed checks, pending review or approval,
+      or an explicit hold. Report the blocker and next step. Otherwise run openspec instructions archive
+      --change <change> --json, follow its checks and archive the selected change without separate approval.
+      Sync specs only through archive and check the final tree.
 lifecycle:
   actions:
     review-contract:
       title: Check the proposed behavior
       instructions: 'Run python3 openspec/workflow.py check <change> first. Stop on failure.
+
+        For behavioral work, follow "Reconcile behavioral requirements" in
+
+        .starter/agent-instructions.md on start or resume and after a merge or rebase.
+
+        Reconcile the selected plan and verification with the current baseline and concurrent work.
 
         For spec-driven changes only, run python3 openspec/acceptance.py scope <change>
 
@@ -40,6 +57,14 @@ lifecycle:
     check-acceptance:
       title: Check evidence before syncing or archiving
       instructions: 'Run python3 openspec/workflow.py check <change> first. Stop on failure.
+
+        For behavioral work, compare the latest published specs with the selected
+
+        deltas and known concurrent changes again. Confirm affected obligations and
+
+        publication order in Impact. Stop for unresolved conflicts or unmet dependencies.
+
+        If obligations changed, reverify affected scenarios and refresh stale evidence.
 
         For spec-driven changes only, run python3 openspec/acceptance.py check <change> --archive
 

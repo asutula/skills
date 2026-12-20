@@ -10,4 +10,6 @@
 
 ## Impact
 
-<Compatibility and affected callers. Link relevant decisions by OKF ID.>
+<Compatibility and affected callers. Cite relevant decisions by OKF ID.>
+<Identify requirements changed or superseded by path and heading. Explain
+relevant concurrent changes, dependencies and publication order.>

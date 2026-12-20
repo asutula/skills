@@ -7,6 +7,9 @@ Edit planning artifacts only. If the intent has changed, use the
 [workflow table](../../.starter/agent-instructions.md#choosing-a-workflow) for separate work.
 Read the change's design note if present. Keep existing scenario IDs.
 Changes to an accepted contract belong in a new delta.
+When revising behavior, [reconcile requirements](../../.starter/agent-instructions.md#reconcile-behavioral-requirements)
+against published specs and other active proposals and deltas. Update
+**Impact** and the affected verification plan in the selected change.
 
 <!-- upstream: reconcile -->
 1. **Select the change**
