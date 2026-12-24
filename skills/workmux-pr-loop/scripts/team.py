@@ -1,4 +1,4 @@
-"""Keep three interactive workmux conversations in one dedicated Rex session."""
+"""Keep the coder and independent reviewers in one dedicated Rex session."""
 
 import json
 import os
@@ -12,6 +12,26 @@ import time
 REVIEWERS = {
     "behavior": "Trace the requested behavior end to end. Look for omissions and surprising user outcomes.",
     "failure": "Try to break the implementation. Check boundaries, regressions, error paths and test gaps.",
+    "engineering": """Check implementation correctness and code quality against this project's decisions.
+Start with the changed paths and applicable AGENTS.md files. Read relevant architecture
+and decision records, coding guidelines and tooling configuration. Where OKF is used,
+search project knowledge by affected path and topic, then read the relevant concepts.
+Verify sources belong to this worktree and check their status and scope. Compare nearby
+implementations, existing APIs, libraries and tests. Check invariants, module boundaries,
+dependency choices, reuse, duplication, readability, complexity and maintainability.
+
+On every verdict, including approval, provide private evidence mapping each source
+(repository path or OKF ID) to what you checked and how it applies. If guidance is sparse,
+say so and use concrete code or config references. Never invent a rule. Report blocked
+if required guidance is inaccessible or materially contradictory.
+
+For every new comment or keep_open decision, include basis "violation" for an applicable
+documented rule or "defect" for a demonstrable engineering problem. Omit basis on resolve.
+In the public body, cite the rule when safe or demonstrate the failure. Explain impact
+and propose a remedy.
+Subjective preferences belong only in the review summary as optional suggestions.
+Never request changes or keep a thread open for preference alone. Keep private notes out
+of public text. Summarize the engineering checks in the public review body.""",
 }
 
 
@@ -43,11 +63,11 @@ def dashboard(directory, name):
     require(server.startswith("unix:"), "Use a local Rex Unix socket")
     rex = ["rex", "-S", server]
     # Workmux previews the bottom rows, including the gap above Codex's footer.
-    # Keep room for all three agent rows even on a 24-line terminal.
+    # Leave room for the coder and all three reviewer rows on short terminals.
     receipt = json.loads(run(*rex, "new", name, "--window", "Team", "--json",
                              "-c", os.getcwd(), "--shell=none", "--env", "PATH",
                              "--", shutil.which("workmux"), "dashboard", "--session",
-                             "--preview-size", "75"))
+                             "--preview-size", "68"))
     session = receipt["session_id"]
     anchor = receipt["initial_windows"][0]["block_ids"][0]
     print(f"Rex session {session}", flush=True)

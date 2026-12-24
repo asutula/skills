@@ -3,7 +3,7 @@
 ## Take a prompt through PR review with workmux
 
 [workmux-pr-loop](skills/workmux-pr-loop/SKILL.md) lets your current agent
-coordinate three persistent Codex conversations. Link it from this checkout
+coordinate four persistent Codex conversations. Link it from this checkout
 and start a new agent session in the target GitHub repository.
 
 ```sh
@@ -20,11 +20,17 @@ the remote base tip. Open the new Rex session's **Team** tab to watch the
 workmux dashboard and PR activity, or jump into a role's tab.
 
 The caller opens a draft and sends inline requests and failing GitHub checks
-back to the coder together. Both reviewers check each revision. Their verdicts
-appear under your GitHub account as labeled reviews. Each reviewer decides
-which of their own findings to resolve. The caller closes those threads on
+back to the coder together. Three reviewers check every revision. **Behavior**
+checks the requested outcomes. **Failure** looks for defects and regressions.
+**Engineering** checks code quality and correctness against the project's
+architecture, tooling, documented decisions and existing patterns. It reports
+the sources it checked to the orchestrator. Only documented violations or
+demonstrable engineering problems can block its approval.
+
+Verdicts appear under your GitHub account as labeled reviews. Each reviewer
+decides which of their own findings to resolve. The caller closes those threads on
 GitHub and posts any follow-ups in the original discussions. Handoff requires
-both reviewers to approve the same commit, all agent threads to be resolved
+all three reviewers to approve the same commit, all agent threads to be resolved
 and no pending or failing checks. Skipped and neutral checks allow handoff,
 as does a repository with no reported checks. The PR stays open for you.
 
@@ -42,9 +48,9 @@ directory. Once verified, the runner cleans up those edits in your checkout,
 leaving other changes and ignored files alone. A file with different staged
 and unstaged edits needs reconciliation before transfer.
 
-The coder applies the plan. After verification, two approvals and clear
+The coder applies the plan. After verification, three approvals and clear
 checks, the orchestrator archives and syncs the specs in a separate commit
-on the same PR. Both agents and CI review the final revision before handoff.
+on the same PR. All three reviewers and CI check the final revision before handoff.
 Plain prompt runs work without OpenSpec.
 
 ## Delegate an OpenSpec change in Rex

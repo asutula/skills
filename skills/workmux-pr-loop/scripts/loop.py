@@ -57,6 +57,11 @@ when all your threads are resolved and you are satisfied. Use threads={{}} if no
                   "threads": {str(c["id"]): {"action": "keep_open", "body": "what remains"}
                               for c in prior},
                   "comments": [{"path": "relative/path", "side": "RIGHT", "line": 1, "body": "..."}]}
+        if role == "engineering":
+            sample["evidence"] = {"path or OKF ID": "decision or pattern and how this PR applies it"}
+            sample["comments"][0]["basis"] = "violation"
+            for decision in sample["threads"].values():
+                decision["basis"] = "defect"
     if "change" in state:
         job += plan.assignment(state, role)
     return f"""You are the {role} agent. Work only on the assignment below. Follow repository instructions.
@@ -81,7 +86,18 @@ def check_text(value):
     require(isinstance(value, str) and value.strip(), "Missing or empty text in result")
 
 
+def check_finding(role, finding, keys):
+    require(isinstance(finding, dict), f"Invalid {role} finding")
+    if role == "engineering" and finding.get("action") != "resolve":
+        require(finding.get("basis") in ("violation", "defect"),
+                "Engineering blockers require a documented violation or demonstrable defect")
+        keys = keys | {"basis"}
+    require(finding.keys() == keys, f"Unexpected fields in {role} finding")
+    check_text(finding["body"])
+
+
 def result(state, role):
+    require(role in state["team"]["members"], f"Missing {role} agent. Inspect the team before continuing")
     member = state["team"]["members"][role]
     path = Path(member["path"]) / ".workmux" / (state["stage"] + ".json")
     require(path.resolve() == path and path.is_file(), f"Missing or linked result {path}")
@@ -97,6 +113,12 @@ def result(state, role):
         for reply in data["replies"].values():
             check_text(reply)
     else:
+        if role == "engineering":
+            evidence = data.get("evidence")
+            require(isinstance(evidence, dict) and evidence, "Missing engineering review evidence")
+            for source, assessment in evidence.items():
+                check_text(source)
+                check_text(assessment)
         comments = data["comments"]
         decisions = data.get("threads", {})
         expected = {str(c["id"]) for c in state["requests"] if c["role"] == role}
@@ -104,18 +126,18 @@ def result(state, role):
                 f"Expected {role} thread decisions for exactly {sorted(expected)}")
         blocking = False
         for decision in decisions.values():
-            require(isinstance(decision, dict) and decision.keys() == {"action", "body"}
-                    and decision["action"] in ("resolve", "keep_open"), "Invalid thread decision")
-            check_text(decision["body"])
+            require(isinstance(decision, dict) and decision.get("action") in ("resolve", "keep_open"),
+                    "Invalid thread decision")
+            check_finding(role, decision, {"action", "body"})
             blocking = blocking or decision["action"] == "keep_open"
         require(isinstance(comments, list) and len(comments) <= 100
                 and data["verdict"] == ("request_changes" if comments or blocking else "approve"),
                 f"Inconsistent {role} verdict, threads and inline comments")
         for c in comments:
-            require(c.keys() == {"path", "side", "line", "body"} and c["side"] in ("LEFT", "RIGHT")
+            check_finding(role, c, {"path", "side", "line", "body"})
+            require(c["side"] in ("LEFT", "RIGHT")
                     and type(c["line"]) is int and c["line"] > 0, "Invalid diff anchor")
             check_text(c["path"])
-            check_text(c["body"])
     return data
 
 
@@ -315,6 +337,7 @@ def advance(directory, state, stage):
         if tip == state["head"] and state.get("checks", {}).get("failed"):
             require(not checks.read(state)["failed"], "Fix the failed checks or investigate the blocker")
     else:
+        require(REVIEWERS.keys() <= team["members"].keys(), "Incomplete review team. Inspect Rex")
         require(tip == state["head"] and all(checkout(team["members"][role]) == tip
                                              for role in REVIEWERS), "Review checkout moved")
         pull.verify_tip(state)

@@ -100,13 +100,20 @@ def verify_approvals(state):
     reviews = state["reviews"]
     require(reviews.keys() == REVIEWERS.keys()
             and len({r["id"] for r in reviews.values()}) == len(REVIEWERS),
-            "Two distinct approvals required")
+            f"Distinct approvals required from {', '.join(REVIEWERS)}")
     for role, receipt in reviews.items():
         saved = api(state["repo"], f"{state['pull']}/reviews/{receipt['id']}")
         require(saved["commit_id"] == state["head"] and saved["state"] == "COMMENTED"
                 and saved["html_url"] == receipt["link"]
                 and saved["body"].replace("\r\n", "\n") == receipt["body"].replace("\r\n", "\n"),
                 f"{role} approval changed on GitHub")
+
+
+def finding_body(finding):
+    if "basis" in finding:
+        label = {"violation": "Documented violation", "defect": "Engineering defect"}
+        return f"**{label[finding['basis']]}** · {finding['body']}"
+    return finding["body"]
 
 
 def review(directory, state, results, pending):
@@ -123,7 +130,7 @@ def review(directory, state, results, pending):
                 continue
             key = str(item["id"])
             decision = result["threads"][key]
-            reason = decision["body"]
+            reason = finding_body(decision)
             if decision["action"] == "resolve":
                 threads.resolve(directory, state, item, pending[key])
                 body += f"\n\nResolved [thread {key}]({item['url']}) · {reason}"
@@ -134,7 +141,8 @@ def review(directory, state, results, pending):
                 note(directory, f"{role} kept open   {sent['html_url']}")
         if result.get("threads"):
             verify(state)
-        comments = [dict(c, body=f"**{role.title()} agent · {i}**\n\n{c['body']}")
+        comments = [dict(path=c["path"], side=c["side"], line=c["line"],
+                         body=f"**{role.title()} agent · {i}**\n\n{finding_body(c)}")
                     for i, c in enumerate(result["comments"], 1)]
         # The agent team shares the author's login. Record each verdict in a submitted review.
         receipt = api(repo, pull + "/reviews", commit_id=head, body=body,

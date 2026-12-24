@@ -151,11 +151,20 @@ class LoopFixture(unittest.TestCase):
         commit = dict(oid=head, statusCheckRollup=dict(contexts=page) if self.checks else None)
         return json.dumps(dict(data=dict(repository=dict(object=commit))))
 
+    def approval(self, role):
+        decisions = {str(c["id"]): dict(action="resolve", body="Verified on the revised head")
+                     for c in self.state["requests"] if c["role"] == role}
+        extra = {}
+        if role == "engineering":
+            extra["evidence"] = {"csv.txt": "Checked header and quoting against existing format"}
+        self.write(role, verdict="approve", comments=[], threads=decisions, **extra)
+
+    def brief(self, role):
+        return next(text for name, _, text in reversed(self.turns) if name == role)
+
     def approve(self):
         for role in team.REVIEWERS:
-            decisions = {str(c["id"]): dict(action="resolve", body="Verified on the revised head")
-                         for c in self.state["requests"] if c["role"] == role}
-            self.write(role, verdict="approve", comments=[], threads=decisions)
+            self.approval(role)
         self.advance()
 
     def git(self, *args, cwd=None):
@@ -225,7 +234,8 @@ class LoopFixture(unittest.TestCase):
         loop.advance(self.folder, self.state, self.state["stage"])
 
     def request_fix(self):
-        self.write("behavior", verdict="approve", comments=[])
+        self.approval("behavior")
+        self.approval("engineering")
         self.write("failure", verdict="request_changes", comments=[
             dict(path="csv.txt", line=1, side="RIGHT", body="Include header")])
         self.advance()
@@ -236,24 +246,95 @@ class WorkmuxLoop(LoopFixture):
         super().setUp()
         loop.launch(self.folder, self.state)
 
+    def test_WMX_18_20_evidence_required_even_on_approval(self):
+        self.code("header")
+        brief = self.brief("engineering")
+        for topic in ("AGENTS.md", "architecture", "OKF", "tooling", "module boundaries",
+                      "duplication", "maintainability", "Subjective preferences"):
+            self.assertIn(topic, brief)
+        self.approval("behavior")
+        self.approval("failure")
+        for evidence in (None, {}, {"csv.txt": " "}, {"": "looks fine"}):
+            self.write("engineering", verdict="approve", comments=[], evidence=evidence)
+            with self.assertRaises(ValueError):
+                self.advance()
+        self.assertEqual(self.posts, [])
+        self.write("engineering", verdict="approve", comments=[],
+                   evidence={"csv.txt": "Private assessment of the existing header format"},
+                   body="Header format is consistent. Optional suggestion to shorten the name.")
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            loop.inspect(self.state, False)
+        self.assertIn("Private assessment", output.getvalue())
+        self.advance()
+        self.assertIn("Optional suggestion", self.posts[-1]["body"])
+        self.assertNotIn("Private assessment", json.dumps(self.posts))
+        self.assertFalse(self.mutations)
+        self.assertEqual(self.state["stage"], "ready")
+
+    def test_WMX_19_20_engineering_blockers_and_resolution(self):
+        self.code("unsafe")
+        evidence = {"docs/export.md": "Private assessment of the escaping rule"}
+        finding = dict(path="csv.txt", line=1, side="RIGHT",
+                       body="The export policy requires escaping commas. Use the shared writer.")
+        self.approval("behavior")
+        self.approval("failure")
+        for extra in ({}, {"basis": "preference"}):
+            self.write("engineering", verdict="request_changes", evidence=evidence,
+                       comments=[finding | extra])
+            with self.assertRaisesRegex(ValueError, "Engineering blockers"):
+                self.advance()
+        self.assertFalse(self.posts)
+        self.write("engineering", verdict="request_changes", evidence=evidence,
+                   comments=[dict(finding, basis="violation")])
+        self.advance()
+        self.assertTrue(self.draft)
+        self.assertEqual(self.state["requests"][0]["role"], "engineering")
+        self.assertIn("Documented violation", self.brief("coder"))
+        self.assertIn("shared writer", self.brief("coder"))
+        self.assertNotIn("Private assessment", self.brief("coder"))
+        self.assertEqual(self.posts[-1]["comments"][0].keys(), finding.keys())
+        self.code("comma fix", **{"77": "Escaped commas"})
+        self.assertIn("Escaped commas", self.brief("engineering"))
+        self.assertNotIn("Escaped commas", self.brief("failure"))
+        self.approval("behavior")
+        self.approval("failure")
+        for basis in ("preference", "defect"):
+            decision = dict(action="keep_open", basis=basis, body="Quoted commas still split a row")
+            self.write("engineering", verdict="request_changes", comments=[],
+                       evidence=evidence, threads={"77": decision})
+            if basis == "preference":
+                with self.assertRaisesRegex(ValueError, "Engineering blockers"):
+                    self.advance()
+        self.advance()
+        self.assertIn("Engineering defect", self.answers[-1])
+        self.assertEqual(self.mutations, [])
+        self.code("shared writer", **{"77": "Verified quoted commas"})
+        self.approve()
+        self.assertEqual(self.mutations, ["thread-77"])
+        self.assertEqual(self.state["resolved"][0]["role"], "engineering")
+        self.assertEqual(self.state["stage"], "ready")
+        self.assertEqual(len(self.posts), 9)
+
     def test_WMX_13_partial_fix_and_followup_on_original_thread(self):
         self.code("empty")
-        self.write("behavior", verdict="approve", comments=[])
+        self.approval("behavior")
+        self.approval("engineering")
         self.write("failure", verdict="request_changes", comments=[
             dict(path="csv.txt", line=1, side="RIGHT", body=body)
             for body in ("Include header", "Quote fields")])
         self.advance()
         self.code("header", **{"77": "Added header", "78": "Should be fine"})
-        self.assertNotIn("Quote fields", self.turns[-2][2])
-        self.assertIn("Should be fine", self.turns[-1][2])
+        self.assertNotIn("Quote fields", self.brief("behavior"))
+        self.assertIn("Should be fine", self.brief("failure"))
         self.assertEqual(self.mutations, [])
-        self.write("behavior", verdict="approve", comments=[])
+        self.approval("behavior")
+        self.approval("engineering")
         self.write("failure", verdict="request_changes", comments=[], threads={
             "77": dict(action="resolve", body="The first row contains the header"),
             "78": dict(action="keep_open", body="Still fails on embedded commas")})
         self.advance()
         self.assertEqual(self.mutations, ["thread-77"])
-        self.assertIn("first row", self.posts[-1]["body"])
+        self.assertIn("first row", self.posts[-2]["body"])
         self.assertIn("embedded commas", self.answers[-1])
         self.assertIn("embedded commas", self.turns[-1][2])
         self.assertEqual([item["id"] for item in self.state["requests"]], [78])
@@ -280,13 +361,14 @@ class WorkmuxLoop(LoopFixture):
             self.write("failure", verdict="approve", comments=[], threads=failure)
             with self.assertRaisesRegex(ValueError, error):
                 self.advance()
-        self.assertEqual(len(self.posts), 2)
+        self.assertEqual(len(self.posts), 3)
         self.assertEqual(self.mutations, [])
         self.assertTrue(self.draft)
 
     def test_WMX_13_same_line_two_reviewers_and_external_reply(self):
         self.code("empty")
-        for role in team.REVIEWERS:
+        self.approval("engineering")
+        for role in ("behavior", "failure"):
             self.write(role, verdict="request_changes", comments=[
                 dict(path="csv.txt", line=1, side="RIGHT", body="Include header")])
         self.advance()
@@ -295,10 +377,10 @@ class WorkmuxLoop(LoopFixture):
                 self.code("header", **{"77": "Fixed behavior", "78": "Fixed regression"})
         self.assertEqual(self.answers, [])
         self.advance()
-        self.assertIn("Fixed behavior", self.turns[-2][2])
-        self.assertNotIn("Fixed regression", self.turns[-2][2])
-        self.assertIn("Fixed regression", self.turns[-1][2])
-        self.assertNotIn("Fixed behavior", self.turns[-1][2])
+        self.assertIn("Fixed behavior", self.brief("behavior"))
+        self.assertNotIn("Fixed regression", self.brief("behavior"))
+        self.assertIn("Fixed regression", self.brief("failure"))
+        self.assertNotIn("Fixed behavior", self.brief("failure"))
         self.approve()
         self.assertEqual([(c["role"], c["id"]) for c in self.state["resolved"]],
                          [("behavior", 77), ("failure", 78)])
@@ -320,7 +402,7 @@ class WorkmuxLoop(LoopFixture):
             with self.assertRaisesRegex(ValueError, "could not confirm"):
                 self.approve()
         self.assertEqual(self.mutations, [])
-        self.assertEqual(len(self.posts), 2)
+        self.assertEqual(len(self.posts), 3)
         self.assertTrue(self.draft)
         self.approve()
         self.assertEqual(self.mutations, ["thread-77"])
@@ -369,23 +451,24 @@ class WorkmuxLoop(LoopFixture):
         self.assertEqual([r for r, _, _ in self.turns], ["coder"])
         self.assertIn(json.dumps(self.state["prompt"]), self.turns[0][2])
         self.code("empty")
-        self.assertEqual(set(self.members), {"coder", "behavior", "failure"})
+        self.assertEqual(set(self.members), {"coder", "behavior", "failure", "engineering"})
         first = self.state["head"]
         self.request_fix()
         self.assertTrue(self.draft)
         self.assertIn("Include header", self.turns[-1][2])
         self.code("header", **{"77": "Added header"})
         self.assertIn("Added header", self.answers[0])
-        self.assertIn("Added header", self.turns[-1][2])
+        self.assertIn("Added header", self.brief("failure"))
         last = self.state["head"]
         self.assertNotEqual(first, last)
-        self.assertEqual([(r, h) for r, h, _ in self.turns[-2:]],
-                         [("behavior", last), ("failure", last)])
+        self.assertEqual([(r, h) for r, h, _ in self.turns[-3:]],
+                         [("behavior", last), ("failure", last), ("engineering", last)])
         self.approve()
         self.assertEqual(self.mutations, ["thread-77"])
         self.assertFalse(self.discussions[1]["isResolved"])
-        self.assertEqual([p["commit_id"] for p in self.posts], [first, first, last, last])
-        self.assertEqual(self.state["approvals"], {"behavior": "review-2", "failure": "review-3"})
+        self.assertEqual([p["commit_id"] for p in self.posts], [first] * 3 + [last] * 3)
+        self.assertEqual(self.state["approvals"],
+                         {"behavior": "review-3", "failure": "review-4", "engineering": "review-5"})
         self.assertFalse(self.draft)
         self.assertEqual(self.state["stage"], "ready")
         self.assertTrue(self.state["url"].endswith("/pull/9"))
@@ -400,6 +483,9 @@ class WorkmuxLoop(LoopFixture):
         with self.assertRaisesRegex(ValueError, "Stale"):
             self.advance()
         self.write("failure", verdict="approve", comments=[])
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            self.advance()
+        self.approval("engineering")
         self.head_override = self.base
         with self.assertRaisesRegex(ValueError, "PR head changed"):
             self.advance()
@@ -420,11 +506,11 @@ class WorkmuxLoop(LoopFixture):
     def test_WMX_04_withdrawn_approval_on_resume(self):
         self.code("sample")
         for role in team.REVIEWERS:
-            self.write(role, verdict="approve", comments=[])
+            self.approval(role)
         self.advance()
         saved = json.loads((self.folder / "run.json").read_text())
         loop.inspect(saved, False)
-        self.posts[0]["body"] = "Withdrawn"
+        self.posts[2]["body"] = "Withdrawn"
         with contextlib.redirect_stdout(io.StringIO()) as output:
             with self.assertRaisesRegex(ValueError, "approval changed"):
                 loop.inspect(saved, False)
@@ -433,7 +519,7 @@ class WorkmuxLoop(LoopFixture):
     def test_WMX_04_partial_review_is_not_replayed(self):
         self.code("sample")
         for role in team.REVIEWERS:
-            self.write(role, verdict="approve", comments=[])
+            self.approval(role)
         def lost_response(repo, path, **kwargs):
             response = self.api(repo, path, **kwargs)
             if path.endswith("/reviews"):
@@ -473,7 +559,7 @@ class WorkmuxLoop(LoopFixture):
         self.approve()
         self.assertEqual(self.state["checks"]["passed"], 2)
         self.assertEqual(self.state["stage"], "ready")
-        self.assertEqual(len(self.posts), 4)
+        self.assertEqual(len(self.posts), 6)
         self.assertEqual(len(self.answers), 1)
         self.assertEqual(set(self.checked_heads), {original, self.state["head"]})
         self.assertNotIn("Expected header", json.dumps([self.posts, self.answers]))
@@ -491,7 +577,7 @@ class WorkmuxLoop(LoopFixture):
         self.assertIn("Server did not start", self.turns[-1][2])
         self.assertEqual(self.state["requests"], [])
         self.assertEqual(self.state["stage"], "code-2")
-        self.assertEqual(len(self.posts), 2)
+        self.assertEqual(len(self.posts), 3)
         self.assertTrue(self.draft)
 
     def test_WMX_06_pending_resume_without_reposting_reviews(self):
@@ -508,8 +594,8 @@ class WorkmuxLoop(LoopFixture):
         self.advance()
         self.assertFalse(self.draft)
         self.assertEqual(self.state["checks"]["skipped"], 2)
-        self.assertEqual(len(self.posts), 2)
-        self.assertEqual(len(self.turns), 3)
+        self.assertEqual(len(self.posts), 3)
+        self.assertEqual(len(self.turns), 4)
 
     def test_WMX_07_check_errors_and_late_failure(self):
         self.code("sample")
@@ -524,7 +610,7 @@ class WorkmuxLoop(LoopFixture):
                 self.advance()
         self.assertTrue(self.draft)
         self.advance()
-        self.assertEqual(len(self.posts), 2)
+        self.assertEqual(len(self.posts), 3)
         self.assertFalse(self.draft)
         self.checks = [dict(__typename="CheckRun", name="rerun", status="COMPLETED",
                             conclusion="TIMED_OUT", detailsUrl="https://example.org/job/2")]
@@ -731,7 +817,7 @@ Export SHALL include the header.
         self.assertTrue(self.draft)
         self.approve()
         self.assertEqual(self.state["stage"], "ready")
-        self.assertEqual([p["commit_id"] for p in self.posts], [before, before, archived, archived])
+        self.assertEqual([p["commit_id"] for p in self.posts], [before] * 3 + [archived] * 3)
         self.assertIn(archived, self.checked_heads)
 
     def test_WMX_12_new_checks_before_archive(self):
@@ -745,7 +831,7 @@ Export SHALL include the header.
         self.assertTrue(self.tasks.is_file())
         self.assertEqual(self.state["stage"], "code-2")
         self.assertIn("Server failure", self.turns[-1][2])
-        self.assertEqual(len(self.posts), 2)
+        self.assertEqual(len(self.posts), 3)
 
     def test_WMX_12_block_archive_and_reopen_on_feedback(self):
         self.implement()

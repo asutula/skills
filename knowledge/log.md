@@ -1,3 +1,6 @@
+## 2026-12-24
+* **Update** [2026-12-24T14:14:02Z]: Updated concept `rex/workmux-targets.md`. — Record the preview size tested with four workmux workers.
+
 ## 2026-12-19
 * **Update** [2026-12-19T19:33:06Z]: Updated concept `rex/workmux-targets.md`. — Record preview cropping and the three-agent layout check
 * **Update** [2026-12-19T18:48:45Z]: Updated concept `rex/workmux-targets.md`. — Record handle normalization and opening a prepared worktree in Rex
