@@ -7,7 +7,7 @@ import re
 import shutil
 import sys
 
-from team import mux, note, require, run
+from team import REVIEWERS, mux, note, require, run
 
 
 def git(root, *args):
@@ -36,6 +36,40 @@ def instructions(root, name, action):
         require(Path(info["changeDir"]).resolve() == path and info.get("state") in ("ready", "all_done"),
                 f"Expected an apply-ready local change at {path}")
     return info
+
+
+def review_tasks(entries):
+    """The orchestrator selects the independent clauses from OpenSpec's task list."""
+    tasks = {}
+    for key, role, clause in entries:
+        owners = tasks.setdefault(key, {})
+        require(role in REVIEWERS and role not in owners and clause.strip(),
+                f"Expected a unique task ID and reviewer pair with a review clause: {key} {role}")
+        owners[role] = " ".join(clause.split())
+    return tasks
+
+
+def pending_reviews(state, info):
+    tasks = {t["id"]: t for t in info["tasks"] if not t["done"]}
+    for key, owners in state.get("review_tasks", {}).items():
+        task = tasks.get(key)
+        require(task and Path(task["sourcePath"]) == Path(info["changeDir"]) / "tasks.md"
+                and all(text in " ".join(task["description"].split()) for text in owners.values()),
+                f"Expected open OpenSpec task {key} with the exact assigned review clause")
+    return tasks
+
+
+def assigned(state, role):
+    return {key for key, owners in state.get("review_tasks", {}).items()
+            if role == "coder" or role in owners}
+
+
+def check_evidence(state, role, result):
+    expected = assigned(state, role)
+    evidence = result.get("task_evidence", {})
+    require(isinstance(evidence, dict) and evidence.keys() == expected
+            and all(isinstance(value, str) and value.strip() for value in evidence.values()),
+            f"Expected private task_evidence from {role} for exactly {sorted(expected)}")
 
 
 def index_entries(root, paths):
@@ -91,7 +125,7 @@ def transfer(directory, state):
             "Use a normal repository checkout without Git path overrides")
     original = snapshot(source, path, base)
     files, staged, new, index = original
-    instructions(source, name, "apply")
+    pending_reviews(state, instructions(source, name, "apply"))
     branch = "coder-" + directory.name
     receipt = json.loads(mux(state["team"], "add", branch, "--headless", "--json",
                              "--base", base, "--name", branch, "--local", "--no-hooks",
@@ -122,6 +156,7 @@ def transfer(directory, state):
             "Staged paths differ from the pending proposal")
     info = instructions(root, name, "apply")
     require(info["state"] == "ready", "Expected open implementation tasks")
+    pending_reviews(state, info)
     run("openspec", "validate", name, "--type", "change", "--strict", cwd=root)
     if info["schemaName"] == "spec-driven" and (root / "openspec/acceptance.py").is_file():
         run(sys.executable, "openspec/acceptance.py", "scope", name, cwd=root)
@@ -160,8 +195,11 @@ def verify(state, archive=False):
     tasks = f"{path}/tasks.md"
     require(changed <= {tasks, f"{path}/acceptance.jsonl"}, "Agreed OpenSpec plan changed")
     info = instructions(root, name, "apply")
-    require(info["state"] == "all_done" and info["progress"]["remaining"] == 0
-            and info["schemaName"] == state["schema"], "OpenSpec implementation is incomplete")
+    expected = {} if archive else state.get("review_tasks", {})
+    remaining = pending_reviews(state, info) if expected else {}
+    require(info["schemaName"] == state["schema"] and remaining.keys() == expected.keys()
+            and info["state"] == ("ready" if expected else "all_done")
+            and info["progress"]["remaining"] == len(expected), "OpenSpec implementation is incomplete")
     def checklist(ref):
         return re.sub(r"(?m)^([-*+] +)\[[xX ]\]", r"\1[ ]", git(root, "show", f"{ref}:{tasks}"))
     require(checklist(initial) == checklist("HEAD"), "OpenSpec task definitions changed")
@@ -174,30 +212,95 @@ def verify(state, archive=False):
 def assignment(state, role):
     name = state["change"]
     reference = f"Compare against the agreed plan in {state['proposal']}:{change_path(name)}."
+    routing = ""
+    if state.get("review_tasks"):
+        routing = f"""
+Independent review clauses by OpenSpec task ID and workmux role (JSON):
+{json.dumps(state["review_tasks"])}
+These reviews belong to the existing workmux team. Never spawn or enlist another agent.
+Keep task_evidence private and separate from public messages."""
+        if role == "coder":
+            routing += """
+Leave those checkboxes OPEN for the orchestrator. Complete all other parts of each
+task now, including tests and acceptance. Provide private task_evidence by ID for
+your work or identify a review-only task. Report any unfinished implementation as
+blocked. Do not wait for reviews or request permission to delegate."""
+        else:
+            routing += """
+Expect the listed boxes open during implementation review and checked in the archive.
+Verify the coder's portions now. Recheck your own clauses on every revision, including
+the archive. Give private task_evidence only for IDs assigned to your role, with
+specific observations, locations and gaps. Request changes for blockers. Report
+blocked if unable to perform the review. Leave the checklist to the orchestrator."""
     if role == "coder":
         restore = ("The orchestrator has staged a reversal of the archive. Preserve it. "
                    if state.get("reopened") else "")
         return f"""
 {reference} {restore}Follow the repository's OpenSpec apply workflow for {name}.
-Read the apply instructions and lifecycle actions. Implement the tasks, check them off as
-verified, run project checks and record required acceptance evidence. On later turns
+Read the apply instructions and lifecycle actions. Implement and verify your work,
+run project checks and record required acceptance evidence. Check off verified tasks
+except those reserved for independent review by the orchestrator. On later turns
 recheck affected scenarios and update evidence even if all tasks were checked off.
 Do not change the agreed plan or task definitions. Report blocked for any necessary
-scope change. Leave sync and archive to the orchestrator."""
+scope change. Leave sync and archive to the orchestrator.{routing}"""
     location = state.get("archive", change_path(name))
     return f"""
 {reference} Inspect {location}, the implemented behavior, task completion and evidence
 for each scenario. Check any archive and synced specifications against the original
-requirements. Report scope conflicts to the caller instead of changing the agreement."""
+requirements. Report scope conflicts to the caller instead of changing the agreement.{routing}"""
 
 
 def archive_instructions(state):
     return instructions(Path(state["coder_path"]), state["change"], "archive")
 
 
+def complete_reviews(state):
+    """Stage only the approved checkboxes, so archive hooks see a completed plan."""
+    root, name = Path(state["coder_path"]), state["change"]
+    pending = pending_reviews(state, instructions(root, name, "apply"))
+    require(pending.keys() == state["review_tasks"].keys(), "Unexpected outstanding OpenSpec tasks")
+    path = change_path(name) + "/tasks.md"
+    tasks = root / path
+    require(tasks.resolve() == tasks and tasks.stat().st_nlink == 1
+            and git(root, "rev-parse", "HEAD") == state["head"] and not git(root, "status", "--porcelain"),
+            "Inspect changes before completing reviews")
+    lines = tasks.read_bytes().splitlines(keepends=True)
+    for task in pending.values():
+        i = task["line"] - 1
+        require(0 <= i < len(lines) and re.match(rb"^[-*+] +\[ \] ", lines[i]),
+                f"Check task {task['id']} before archive")
+        lines[i] = lines[i].replace(b"[ ]", b"[x]", 1)
+    tasks.write_bytes(b"".join(lines))
+    git(root, "add", "--", path)
+    require(git(root, "diff", "--cached", "--name-only") == path
+            and git(root, "rev-parse", ":" + path) == git(root, "hash-object", "--no-filters", path),
+            "Unexpected staged checklist")
+    state["completed_tree"] = git(root, "write-tree")
+
+
+def check_completion(state):
+    root = Path(state["coder_path"])
+    require(git(root, "rev-parse", "HEAD") == state["head"]
+            and git(root, "write-tree") == state.get("completed_tree")
+            and not git(root, "diff", "--name-only")
+            and not git(root, "ls-files", "--others", "--exclude-standard"),
+            "Reviewed checklist or worktree changed before archive")
+
+
+def undo_completion(state):
+    # Only undo the runner's exact staged checklist if CI failed before archive.
+    check_completion(state)
+    git(Path(state["coder_path"]), "restore", "--source=HEAD", "--staged", "--worktree",
+        "--", change_path(state["change"]) + "/tasks.md")
+    state.pop("completed_tree")
+
+
 def archive(state):
     root, name, head = Path(state["coder_path"]), state["change"], state["head"]
     source = change_path(name)
+    if state.get("review_tasks"):
+        check_completion(state)
+    expected = state.get("completed_tree", head)
     result = json.loads(run("openspec", "archive", name, "--yes", "--json", cwd=root))
     require("lifecycleError" not in result, "Archive lifecycle failed")
     receipt = result["archive"]
@@ -212,14 +315,15 @@ def archive(state):
     require(not targets or receipt["specsUpdated"] is True, "OpenSpec did not sync specifications")
     if (root / "scripts/check.py").is_file():
         run(sys.executable, "scripts/check.py", cwd=root, timeout=1800)
-    require(not git(root, "diff", "--cached", "--name-only"), "Unexpected staged archive edits")
+    require(not git(root, "diff", "--cached", "--name-only", expected), "Unexpected staged archive edits")
     git(root, "add", "-A", "--", source, dest, *targets)
     tree = git(root, "write-tree")
-    require(git(root, "rev-parse", f"{tree}:{dest}") == git(root, "rev-parse", f"{head}:{source}"),
+    require(git(root, "rev-parse", f"{tree}:{dest}") == git(root, "rev-parse", f"{expected}:{source}"),
             "Archived files differ from the approved change")
     require(not git(root, "diff", "--name-only") and not git(root, "ls-files", "--others",
             "--exclude-standard"), "Unexpected files after archive")
     revision = commit(root, f"Archive {name}", head)
+    state.pop("completed_tree", None)
     state["archive"] = dest
     return revision
 

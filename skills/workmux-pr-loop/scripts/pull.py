@@ -5,6 +5,7 @@ import re
 import time
 
 import checks
+import plan
 import threads
 from team import REVIEWERS, note, require, run
 
@@ -102,6 +103,7 @@ def verify_approvals(state):
             and len({r["id"] for r in reviews.values()}) == len(REVIEWERS),
             f"Distinct approvals required from {', '.join(REVIEWERS)}")
     for role, receipt in reviews.items():
+        plan.check_evidence(state, role, receipt)
         saved = api(state["repo"], f"{state['pull']}/reviews/{receipt['id']}")
         require(saved["commit_id"] == state["head"] and saved["state"] == "COMMENTED"
                 and saved["html_url"] == receipt["link"]
@@ -153,6 +155,8 @@ def review(directory, state, results, pending):
         note(directory, f"{role}   {label}   {receipt['html_url']}")
         if verdict == "approve":
             approvals[role] = dict(id=receipt["id"], body=body, link=receipt["html_url"])
+            if "task_evidence" in result:
+                approvals[role]["task_evidence"] = result["task_evidence"]
         elif comments:
             posted = api(repo, path + "/comments?per_page=100")
             require(len(posted) == len(comments), f"Inspect missing inline comments for {role}")

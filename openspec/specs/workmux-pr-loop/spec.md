@@ -71,7 +71,7 @@ An optional OpenSpec run SHALL transfer the named local change to a new workmux 
 
 #### Scenario: WMX-10 Apply the agreed change
 - **WHEN** the coder implements the named change
-- **THEN** the orchestrator checks completion and applicable acceptance evidence against the agreed plan and withholds publication on drift or incomplete work
+- **THEN** the orchestrator checks completion and applicable acceptance evidence against the agreed plan and withholds publication on drift or incomplete work except for the independent review portions assigned to the review team
 
 ### Requirement: Archive in the reviewed PR
 The orchestrator SHALL follow project archive instructions after the active change clears reviews and checks. It SHALL publish the archive and sync in the same PR and require renewed reviews and checks before human handoff.
@@ -109,3 +109,26 @@ The engineering reviewer SHALL inspect the affected project's architecture, tool
 #### Scenario: WMX-20 Keep preferences advisory
 - **WHEN** project guidance is sparse or the reviewer merely prefers another style
 - **THEN** the reviewer can use local implementation evidence and any preference remains advisory without creating or prolonging a blocking thread
+
+### Requirement: Independent OpenSpec review tasks
+The orchestrator SHALL assign independent review obligations to existing workmux reviewers. Workers SHALL remain unable to delegate under the assignment. Only the assigned review can wait until the draft. The orchestrator SHALL verify private evidence from each owner and complete the checklist before archive.
+
+#### Scenario: WMX-21 Separate implementation and review
+- **WHEN** the plan combines tests and a dedicated engineering trace in one task
+- **THEN** the coder supplies evidence for the tests and leaves that task open, and the engineering reviewer receives the trace on the draft without any nested delegation
+
+#### Scenario: WMX-22 Protect the draft gate
+- **WHEN** an assignment is invalid, an assigned task is prematurely checked, another task remains open or the coder omits their evidence
+- **THEN** the runner stops before publishing the draft
+
+#### Scenario: WMX-23 Require independent evidence
+- **WHEN** a reviewer submits a result for a revision with assigned obligations
+- **THEN** only current evidence from the assigned reviewer counts, missing evidence prevents publication of reviews and private evidence stays off GitHub
+
+#### Scenario: WMX-24 Complete the reviewed checklist
+- **WHEN** the reviews, agent threads and checks clear
+- **THEN** only assigned checkboxes are completed before archive validation, the archive contains the completed plan, and all three reviewers check the archive with fresh evidence
+
+#### Scenario: WMX-25 Revisit a review after feedback
+- **WHEN** feedback or failing checks return the change to implementation, including after archive
+- **THEN** assigned tasks remain or become open and require fresh evidence before completion

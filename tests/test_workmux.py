@@ -36,6 +36,20 @@ class OrchestratorTab(unittest.TestCase):
             launch = stack.enter_context(patch.object(loop, "launch"))
             loop.main()
             launch.assert_called_once()
+            return launch.call_args.args[1]
+
+    def test_WMX_21_route_by_cli_id_and_role(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            flags = ("--review-task", "8", "engineering", "Trace retries.",
+                     "--review-task", "9", "behavior", "Verify empty reports.")
+            with self.assertRaisesRegex(ValueError, "requires --change"):
+                self.start(Path(tmp), "csv", *flags)
+            state = self.start(Path(tmp), "--change", "csv", *flags)
+            self.assertEqual(state["review_tasks"], {"8": {"engineering": "Trace retries."},
+                                                     "9": {"behavior": "Verify empty reports."}})
+            self.assertEqual(plan.assigned(state, "coder"), {"8", "9"})
+            self.assertEqual(plan.assigned(state, "engineering"), {"8"})
+            self.assertEqual(plan.assigned(state, "behavior"), {"9"})
 
     dashboard = dict(server="unix:///test", session="session:team")
     view = dict(session_id="session:source", active_window_id="window:other", windows=[
@@ -151,13 +165,13 @@ class LoopFixture(unittest.TestCase):
         commit = dict(oid=head, statusCheckRollup=dict(contexts=page) if self.checks else None)
         return json.dumps(dict(data=dict(repository=dict(object=commit))))
 
-    def approval(self, role):
+    def approval(self, role, **fields):
         decisions = {str(c["id"]): dict(action="resolve", body="Verified on the revised head")
                      for c in self.state["requests"] if c["role"] == role}
         extra = {}
         if role == "engineering":
             extra["evidence"] = {"csv.txt": "Checked header and quoting against existing format"}
-        self.write(role, verdict="approve", comments=[], threads=decisions, **extra)
+        self.write(role, verdict="approve", comments=[], threads=decisions, **extra, **fields)
 
     def brief(self, role):
         return next(text for name, _, text in reversed(self.turns) if name == role)
@@ -222,8 +236,8 @@ class LoopFixture(unittest.TestCase):
         target = self.folder / role / ".workmux" / (self.state["stage"] + ".json")
         target.write_text(json.dumps(dict(body="Verified", head=self.state["head"]) | fields))
 
-    def code(self, content, **replies):
-        self.write("coder", title="Export CSV", replies=replies)
+    def code(self, content, *, task_evidence=None, **replies):
+        self.write("coder", title="Export CSV", replies=replies, task_evidence=task_evidence or {})
         path = self.folder / "coder"
         (path / "csv.txt").write_text(content)
         self.git("add", "csv.txt", cwd=path)
@@ -670,6 +684,132 @@ Export SHALL include the header.
         self.approve()
         self.assertTrue(self.draft)
         self.assertEqual(self.state["stage"], "archive-1")
+
+    clause = "Have a dedicated engineering reviewer trace success and failed acknowledgement through replay."
+    mixed = ("- [ ] 1.1 Verify CSV-01\n"
+             "- [ ] 1.2 Run editor regressions. Have a dedicated engineering reviewer\n"
+             "  trace success and failed acknowledgement through replay. Check generated files.\n")
+    tested = {"2": "Editor regression passed and generated files match"}
+    trace = {"2": "Private trace of writer through receipt and replay in csv.txt"}
+
+    def route(self):
+        (self.source / "tasks.md").write_text(self.mixed)
+        self.state["review_tasks"] = plan.review_tasks([("2", "engineering", self.clause)])
+        self.transfer()
+        self.tasks.write_text(self.mixed.replace("[ ]", "[x]", 1))
+        self.git("add", self.tasks, cwd=self.coder)
+
+    def reviewed(self):
+        self.approval("behavior")
+        self.approval("failure")
+        self.approval("engineering", task_evidence=self.trace)
+        self.advance()
+
+    def test_WMX_21_23_24_mixed_task_and_private_review(self):
+        self.route()
+        self.assertIn("Do not delegate", self.brief("coder"))
+        self.assertIn(self.clause, self.brief("coder"))
+        self.code("header", task_evidence=self.tested)
+        self.assertEqual(set(self.members), {"coder", "engineering", "behavior", "failure"})
+        self.assertIn(self.clause, self.brief("engineering"))
+        self.assertIn('"task_evidence": {"2"', self.brief("engineering"))
+        self.assertNotIn('"task_evidence":', self.brief("failure"))
+        self.approval("behavior")
+        self.approval("failure")
+        self.approval("engineering")
+        with self.assertRaisesRegex(ValueError, "task_evidence from engineering"):
+            self.advance()
+        self.approval("behavior", task_evidence=self.trace)
+        with self.assertRaisesRegex(ValueError, "task_evidence from behavior"):
+            self.advance()
+        self.approval("behavior")
+        for evidence in ({"2": " "}, {"1": "wrong task"}):
+            self.approval("engineering", task_evidence=evidence)
+            with self.assertRaisesRegex(ValueError, "task_evidence"):
+                self.advance()
+        self.assertFalse(self.posts)
+        self.checks = [dict(__typename="StatusContext", context="CI", state="PENDING", description=None, targetUrl=None)]
+        self.reviewed()
+        self.assertIn("[ ] 1.2", self.tasks.read_text())
+        self.assertNotIn("Private trace", json.dumps(self.posts))
+        self.state = json.loads((self.folder / "run.json").read_text())
+        self.members = self.state["team"]["members"]
+        self.checks.clear()
+        with patch.dict(self.state["reviews"]["engineering"], task_evidence={}):
+            with self.assertRaisesRegex(ValueError, "task_evidence"):
+                self.advance()
+        self.advance()
+        self.assertEqual(self.state["stage"], "archive-1")
+        completed = self.mixed.replace("[ ]", "[x]")
+        self.assertEqual(self.tasks.read_text(), completed)
+        self.assertEqual(self.git("diff", "--cached", "--name-only", cwd=self.coder),
+                         str(self.path / "tasks.md"))
+        self.tasks.write_text(completed + "unrelated edit\n")
+        with self.assertRaisesRegex(ValueError, "worktree changed"):
+            self.advance()
+        self.tasks.write_text(completed)
+        self.advance()
+        self.assertEqual((self.coder / self.state["archive"] / "tasks.md").read_text(), completed)
+        with self.assertRaisesRegex(ValueError, "task_evidence"):
+            self.approve()
+        self.approval("engineering", head=self.posts[2]["commit_id"], task_evidence=self.trace)
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            self.advance()
+        self.assertTrue(self.draft)
+        self.reviewed()
+        self.assertEqual(self.state["stage"], "ready")
+
+    def test_WMX_22_invalid_assignments_protect_source(self):
+        pair = ("1", "engineering", "Verify CSV-01")
+        for entries in ([pair, pair], [("1", "coder", "test")], [("1", "failure", " ")]):
+            with self.assertRaises(ValueError):
+                plan.review_tasks(entries)
+        for key in ("1", "99"):
+            self.state["review_tasks"] = plan.review_tasks([(key, "engineering", self.clause)])
+            with self.assertRaisesRegex(ValueError, "review clause"):
+                self.transfer()
+        self.assertTrue((self.source / "tasks.md").exists())
+        self.assertFalse(self.coder.exists())
+
+    def test_WMX_22_protect_mixed_implementation(self):
+        self.route()
+        with self.assertRaisesRegex(ValueError, "task_evidence from coder"):
+            self.code("header")
+        self.write("coder", title="Export CSV", replies={}, task_evidence=self.tested)
+        for content, reason in ((self.mixed, "incomplete"),
+                                (self.mixed.replace("[ ]", "[x]"), "Expected open")):
+            self.tasks.write_text(content)
+            self.git("commit", "-am", "incorrect progress", cwd=self.coder)
+            with self.assertRaisesRegex(ValueError, reason):
+                self.advance()
+        self.assertNotIn("pull", self.state)
+
+    def test_WMX_25_reopen_task_after_late_ci_and_archive_feedback(self):
+        self.route()
+        self.code("header", task_evidence=self.tested)
+        self.reviewed()
+        self.checks = [dict(__typename="StatusContext", context="CI", state="ERROR",
+                            description="Late failure", targetUrl=None)]
+        self.advance()
+        self.assertEqual(self.state["stage"], "code-2")
+        self.assertIn("[ ] 1.2", self.tasks.read_text())
+        self.assertFalse(self.git("status", "--porcelain", cwd=self.coder))
+        self.checks.clear()
+        self.code("new header", task_evidence=self.tested)
+        self.reviewed()
+        self.advance()
+        self.approval("behavior")
+        self.approval("engineering", task_evidence=self.trace)
+        self.write("failure", verdict="request_changes", comments=[
+            dict(path="csv.txt", line=1, side="RIGHT", body="Include header")])
+        self.advance()
+        self.assertIn("[ ] 1.2", self.tasks.read_text())
+        self.assertIn(self.clause, self.brief("coder"))
+        self.code("fixed", task_evidence=self.tested, **{"77": "Fixed"})
+        with self.assertRaisesRegex(ValueError, "task_evidence"):
+            self.approve()
+        self.reviewed()
+        self.assertNotIn("[ ]", self.tasks.read_text())
 
     def test_WMX_08_only_selected_files_move(self):
         with (self.root / ".git/info/exclude").open("a") as exclude:

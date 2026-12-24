@@ -64,6 +64,26 @@ Include hidden metadata. Check for private files and unrelated edits. Run
 the project's workflow check if present and read the apply instructions.
 Confirm the change is ready and resolve any scope questions before launch.
 
+Identify independent review obligations in the tasks, including clauses
+inside a larger implementation task. Assign each to an existing reviewer
+with `--review-task ID ROLE 'exact clause'`. Use the **id** from
+`openspec instructions apply --change NAME --json`, which may differ from
+the printed checklist number. Copy the review clause from its description.
+Choose `behavior`, `failure` or `engineering` and repeat the flag for each
+task and role pair. For example, if task ID 8 combines tests and a trace,
+assign only the trace.
+
+```sh
+python3 "$loop" start --change check-save-recovery \
+  --review-task 8 engineering 'Have a dedicated engineering reviewer trace success and retry.'
+```
+
+Keep implementation, tests, generated artifact checks and acceptance with
+the coder. Never tell a worker to enlist a subagent, including via
+`--prompt-file`. If an obligation truly requires a human or must precede
+publication, surface that constraint before launch. Omit the flag when
+there are no independent review obligations.
+
 Capture the orchestrator's own Rex pane ID from explicit caller context
 before launch. When available, append `--orchestrator-pane "$caller_pane"`
 to the command below. The runner uses the full block ID to rename the
@@ -88,14 +108,23 @@ the source before starting the coder. Leave unrelated work untouched. Avoid
 editing the selected files during transfer. If the index and worktree hold
 different pending versions of one file, settle which to keep first.
 
-During **code-N**, verify the coder has applied the agreed plan, completed
-tasks and recorded required evidence. Check evidence against the actual
-implementation after each fix. Stop for the developer if the agreement needs
-revision. During **review-N**, all three reviewers have the original proposal
-commit for comparison. Never publish a separate proposal PR.
+During **code-N**, require all implementation work and acceptance evidence.
+Leave exactly the assigned checkboxes open. Inspect the coder's private
+`task_evidence` for each such ID. Verify every other part of a mixed task
+against the worktree and test results. A review-only task can say so.
+Stop for the developer if the agreement needs revision.
+
+During **review-N**, compare against the proposal commit. Check each assigned
+reviewer's private `task_evidence` against the current revision, including
+after fixes and archive. Require concrete observations covering the assigned
+clause before accepting approval. Send findings through the usual threads.
+Keep private evidence out of PR messages. Never publish a separate proposal PR.
 
 At **archive-N**, the active implementation has cleared all three reviews, all
-agent threads are resolved on GitHub and CI has cleared.
+agent threads are resolved on GitHub and CI has cleared. If you assigned
+review tasks, the runner has staged their completion in the coder worktree.
+Leave those edits staged for the archive commit. A late CI failure reopens
+them for the next round.
 Read the archive instructions returned by status. Follow the project's
 lifecycle actions in the coder checkout, checking acceptance, exceptions and
 knowledge references as applicable. Stop on any unresolved prerequisite.

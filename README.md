@@ -48,9 +48,13 @@ directory. Once verified, the runner cleans up those edits in your checkout,
 leaving other changes and ignored files alone. A file with different staged
 and unstaged edits needs reconciliation before transfer.
 
-The coder applies the plan. After verification, three approvals and clear
-checks, the orchestrator archives and syncs the specs in a separate commit
-on the same PR. All three reviewers and CI check the final revision before handoff.
+The coder applies the plan. If a task calls for an independent review, the
+orchestrator assigns that part to an existing reviewer. The coder still
+verifies the rest of the task before the draft opens. The orchestrator checks
+the review evidence. Once all three reviewers approve and checks clear, the
+runner completes the assigned checkboxes, archives the change and syncs the
+specs in a separate commit on the same PR. All three reviewers and CI check
+the final revision before handoff.
 Plain prompt runs work without OpenSpec.
 
 ## Delegate an OpenSpec change in Rex
