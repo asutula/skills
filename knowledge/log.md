@@ -1,3 +1,6 @@
+## 2026-12-28
+* **Update** [2026-12-28T03:06:50Z]: Updated concept `rex/workmux-targets.md`. — Distinguish the offline Workmux tests from Starter verification.
+
 ## 2026-12-24
 * **Update** [2026-12-24T14:14:02Z]: Updated concept `rex/workmux-targets.md`. — Record the preview size tested with four workmux workers.
 

@@ -137,11 +137,8 @@ def maintained_pages(root):
         paths = (root / os.fsdecode(name) for name in files.split(b"\0") if name)
     else:
         paths = unversioned_pages(root)
-    starter = (root / "distribution/policy.yaml").is_file() and not (root / ".copier-answers.yml").is_file()
     for page in paths:
         if page.is_relative_to(root / "sources"):
-            continue
-        if starter and page.is_relative_to(root / "distribution/seed"):
             continue
         if page.is_file() and page.resolve().is_relative_to(root):
             yield page

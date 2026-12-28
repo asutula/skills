@@ -17,4 +17,4 @@ Follow the [design and example pane output](design.md). Use synthetic events and
 ## 3. Verify the review loop
 
 - [ ] 3.1 Exercise DIAG-10 in simulated review rounds with tool failures followed by valid results and apparent tool success followed by failed, uncertain, blocked or invalid turns. Confirm no premature publication or handoff. Recheck exit recovery, review and hosted CI tests.
-- [ ] 3.2 Document the activity labels, setup limits and private diagnostics in the skill and README. Review code, contracts, evidence and knowledge. Record and check acceptance for DIAG-01 through DIAG-10 and run `python3 scripts/check.py` on the final tree.
+- [ ] 3.2 Document the activity labels, setup limits and private diagnostics in the skill and README. Review code, contracts, evidence and knowledge. Record and check acceptance for DIAG-01 through DIAG-10 and run both `python3 .starter/check.py` and `python3 -m unittest discover -s tests -v` on the final tree.

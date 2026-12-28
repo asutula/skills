@@ -282,7 +282,8 @@ and [the app configuration](mise.toml) before trusting them.
 ```sh
 mise trust
 mise install
-mise exec -- python3 scripts/check.py
+mise exec -- python3 .starter/check.py
+mise exec -- python3 -m unittest discover -s tests -v
 ```
 
 For the remaining commands, use a shell with the tools on PATH, such as
@@ -293,14 +294,26 @@ Put application tools in `mise.toml`. Copier updates `.mise/conf.d/starter.toml`
 Keep the shared OpenSpec and OKF pins there. If you use `mise lock`, the application
 owns both `mise.lock` for root tools and `.mise/mise.lock` for tools in
 the shared configuration, along with any files those locks reference.
+Starter CI uses the shared lock when present. Keep Linux x64 resolutions
+current in that lock. Without it the job installs the shared pins directly.
 
 **Without mise**, put the same versions of OpenSpec and OKF Agent
-Memory on PATH and run `python3 scripts/check.py`. Skip OpenSpec and OKF
-initialization.
+Memory on PATH and run both commands below. Skip OpenSpec and OKF initialization.
 
 ## Work on the application
 
-Run the offline tests with `python3 scripts/check.py --app-only`.
+Run both checks before completing a change and again after archiving it.
+Report each result, including any failures on the final tree.
+
+| Command | GitHub job | Coverage |
+| --- | --- | --- |
+| `python3 .starter/check.py` | [Verify contracts and knowledge](.github/workflows/starter.yml) | Shared instructions, links, OpenSpec history and acceptance, and OKF |
+| `python3 -m unittest discover -s tests -v` | [Skills tests](.github/workflows/checks.yml) | Offline tests with local Git and OpenSpec, simulated workers and GitHub responses |
+
+Both workflows run on pull requests including drafts, merge groups, manual
+dispatch and pushes to `main`. Skills tests also run on feature branch
+pushes. Check both results on the PR. Add new skills tests under `tests/`
+and keep any required setup in the project workflow.
 
 - Read [AGENTS.md](AGENTS.md) and [choose a workflow](.starter/agent-instructions.md#choosing-a-workflow).
 - Before importing a report or handoff, [review how to preserve and cite source material](knowledge/shared/maintain-knowledge.md#import-source-material).
@@ -339,18 +352,19 @@ copies of these files.
 - Extend `AGENTS.md` after the shared reference and keep the preset links
   in `openspec/config.yaml` when adding context, rules or distinct actions.
 - Maintain this README, `mise.toml`, `.gitignore`, `.codex/config.toml`,
-  `.mcp.json`, `.github/workflows/checks.yml` and `scripts/app-tests.json`.
+  `.mcp.json` and the project-owned `.github/workflows/checks.yml`.
 - Keep your knowledge index and log, project subjects, `openspec/specs/`
   and `openspec/changes/` including evidence and workflow reviews.
 
-Let Copier update the shared tools, `.starter/`, `knowledge/shared/`,
+Let Copier update `.github/workflows/starter.yml`, the shared tools,
+`.starter/`, `knowledge/shared/`,
 supplied skills, check scripts and OpenSpec workflow files. Review the
 release diff before running the new tools.
 
 If the shared pins changed, review them and run `mise lock` if you
 maintain a lockfile, then `mise install`. For direct installations,
-match the new versions on PATH. Run `python3 scripts/check.py` and
-check each active change with
+match the new versions on PATH. Check each active change with
 `python3 openspec/workflow.py check <name>`. For changed instructions,
 [review their impact](.starter/agent-instructions.md#start-or-resume-a-change)
-with the user before recording the review and resuming. Run the checks again.
+with the user before recording the review and resuming. Run both checks
+above and confirm that both jobs still report on the update PR.
