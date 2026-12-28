@@ -52,6 +52,19 @@ class ActivityTest(unittest.TestCase):
             self.assertNotIn("pr", argv)
             self.assertEqual(len(list(root.glob("*/events.jsonl"))), 6)
             self.assertIn("no PR created", (root / "overview.jsonl").read_text())
+            for turn in ("Coder-0", "Coder-1"):
+                event = json.loads((root / turn / "events.jsonl").read_text().splitlines()[-1])
+                self.assertEqual(event["part"]["state"]["input"]["command"], "python3 .starter/check.py")
+                self.assertEqual(activity("opencode", event), "Checking contracts and knowledge · finished")
+
+    def test_ACT_07_shared_verification(self):
+        for path in (".starter/check.py", "./.starter/check.py", "'/private/dir/.starter/check.py'"):
+            event = {"type": "item.started", "item": {"type": "command_execution",
+                                                      "command": f"python3 {path} --private secret"}}
+            self.assertEqual(activity("codex", event), "Checking contracts and knowledge")
+        for path in ("scripts/check.py", "other.starter/check.py", ".starter/check.py.old", "xstarter/checkXpy"):
+            event = {"type": "tool_execution_start", "toolName": "bash", "args": {"command": f"python3 {path}"}}
+            self.assertEqual(activity("pi", event), "Running command")
 
     def test_ACT_03_agent_signals(self):
         cases = [

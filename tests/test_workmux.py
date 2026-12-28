@@ -1,9 +1,12 @@
 """Workmux PR loop scenarios with local Git and simulated workmux/GitHub."""
 
+import argparse
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -786,6 +789,8 @@ Export SHALL include the header.
 
     def test_WMX_25_reopen_task_after_late_ci_and_archive_feedback(self):
         self.route()
+        self.stage_file(".starter/check.py", self.probe)
+        self.stage_file("project.py", self.probe)
         self.code("header", task_evidence=self.tested)
         self.reviewed()
         self.checks = [dict(__typename="StatusContext", context="CI", state="ERROR",
@@ -797,7 +802,8 @@ Export SHALL include the header.
         self.checks.clear()
         self.code("new header", task_evidence=self.tested)
         self.reviewed()
-        self.advance()
+        self.archive_cli("--project-check", json.dumps([sys.executable, "project.py"]))
+        self.assertEqual([row[3] for row in self.check_log()], [".starter/check.py", "project.py"])
         self.approval("behavior")
         self.approval("engineering", task_evidence=self.trace)
         self.write("failure", verdict="request_changes", comments=[
@@ -810,6 +816,8 @@ Export SHALL include the header.
             self.approve()
         self.reviewed()
         self.assertNotIn("[ ]", self.tasks.read_text())
+        with self.assertRaisesRegex(ValueError, "--project-check"):
+            self.advance()
 
     def test_WMX_08_only_selected_files_move(self):
         with (self.root / ".git/info/exclude").open("a") as exclude:
@@ -944,6 +952,166 @@ Export SHALL include the header.
         with self.assertRaisesRegex(ValueError, "plan changed"):
             self.advance()
         self.assertNotIn("pull", self.state)
+
+    def stage_file(self, path, content):
+        file = self.coder / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(content)
+        self.git("add", path, cwd=self.coder)
+
+    probe = """import json, subprocess, sys
+from pathlib import Path
+assert list(Path('openspec/changes/archive').glob('*-add-export/tasks.md'))
+assert Path('openspec/specs/csv-export/spec.md').is_file()
+head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+with open('.workmux/checks', 'a') as log:
+    print(json.dumps([head, str(Path.cwd()), sys.executable, *sys.argv]), file=log)
+"""
+
+    def check_log(self):
+        path = self.coder / ".workmux/checks"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def archive_cli(self, *args):
+        argv = ["loop.py", "advance", str(self.folder), self.state["stage"], *args]
+        with patch.object(sys, "argv", argv), patch.object(Path, "cwd", return_value=self.root):
+            loop.main()
+        self.state = json.loads((self.folder / "run.json").read_text())
+        self.members = self.state["team"]["members"]
+
+    def test_WMX_26_30_v3_only(self):
+        self.transfer()
+        self.stage_file(".starter/check.py", self.probe)
+        self.stage_file(self.tasks, "- [x] 1.1 Verify CSV-01\n")
+        self.code("header")
+        self.approve()
+        before = self.state["head"]
+        with self.assertRaisesRegex(ValueError, "--project-check"):
+            self.advance()
+        with self.assertRaisesRegex(ValueError, "Retired"):
+            self.archive_cli("--project-check", '["python3", "./scripts/check.py"]')
+        with contextlib.redirect_stderr(io.StringIO()):
+            for args in (["--project-check", "broken"], ["--project-check", '["a"]', "--no-project-checks"]):
+                with self.assertRaises(SystemExit):
+                    self.archive_cli(*args)
+        self.assertFalse((self.folder / "archive-1.started").exists())
+        self.assertTrue(self.tasks.is_file())
+        self.archive_cli("--no-project-checks")
+        self.assertEqual(self.git("rev-parse", self.members["coder"]["branch"], cwd=self.remote),
+                         self.state["head"])
+        self.assertNotEqual(before, self.state["head"])
+        self.assertTrue(self.draft)
+        self.assertEqual(self.check_log(), [[before, str(self.coder), sys.executable, ".starter/check.py"]])
+        with self.assertRaisesRegex(ValueError, "only at archive"):
+            self.archive_cli("--no-project-checks")
+
+    def test_WMX_26_invalid_commands(self):
+        for value in ('[]', '{}', 'null', '[" "]', '[1]', '["a", false]', r'["a", "b\u0000"]'):
+            with self.subTest(value=value), self.assertRaises(argparse.ArgumentTypeError):
+                loop.project_command(value)
+
+    def test_WMX_31_nonstarter(self):
+        self.transfer()
+        self.stage_file(".copier-answers.yml", "_src_path: https://github.com/other/starter.git\n")
+        self.stage_file("scripts/check.py", "raise SystemExit('legacy')\n")
+        self.stage_file("project.py", self.probe)
+        self.stage_file(self.tasks, "- [x] 1.1 Verify CSV-01\n")
+        self.code("header")
+        self.approve()
+        literal = "$(exit 1); echo *"
+        self.archive_cli("--project-check", json.dumps([sys.executable, "project.py", literal]))
+        self.assertEqual(self.check_log()[0][-2:], ["project.py", literal])
+
+    def test_WMX_27_11_check_order_and_review(self):
+        self.route()
+        self.stage_file(".starter/check.py", self.probe)
+        self.stage_file("scripts/check.py", "raise SystemExit('legacy')\n")
+        self.stage_file("project.py", self.probe)
+        self.code("header", task_evidence=self.tested)
+        self.reviewed()
+        before = self.state["head"]
+        pnpm = self.folder / "pnpm"
+        pnpm.write_text("#!/bin/sh\nexec python3 project.py \"$@\"\n")
+        pnpm.chmod(0o755)
+        with patch.dict(os.environ, PATH=str(self.folder) + os.pathsep + os.environ["PATH"]):
+            self.archive_cli("--project-check", '["pnpm","check"]',
+                             "--project-check", json.dumps([sys.executable, "project.py", "last"]))
+        log = self.check_log()
+        self.assertEqual([row[0:2] for row in log], [[before, str(self.coder)]] * 3)
+        self.assertEqual([row[3:] for row in log], [[".starter/check.py"], ["project.py", "check"],
+                                                    ["project.py", "last"]])
+        archived = self.state["head"]
+        self.assertEqual(self.git("rev-parse", archived + "^"), before)
+        self.assertTrue(self.draft)
+        with self.assertRaisesRegex(ValueError, "task_evidence"):
+            self.approve()
+        self.reviewed()
+        self.assertEqual([p["commit_id"] for p in self.posts], [before] * 3 + [archived] * 3)
+        self.assertIn(archived, self.checked_heads)
+        self.assertEqual(self.state["stage"], "ready")
+
+    def assert_archive_stopped(self, reason, command, expected):
+        self.code("header", task_evidence=self.tested)
+        self.reviewed()
+        head, tree = self.state["head"], self.state["completed_tree"]
+        with self.assertRaisesRegex((ValueError, RuntimeError), reason):
+            self.archive_cli("--project-check", json.dumps(command),
+                             "--project-check", json.dumps([sys.executable, ".starter/check.py", "unexpected"]))
+        self.assertEqual([row[3] for row in self.check_log()], expected)
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.coder), head)
+        self.assertEqual(self.git("write-tree", cwd=self.coder), tree)
+        self.assertEqual(self.git("rev-parse", self.members["coder"]["branch"], cwd=self.remote), head)
+        self.assertTrue(self.draft)
+        self.assertEqual(self.state["stage"], "archive-1")
+        self.assertEqual(len(self.posts), 3)
+        self.assertEqual((self.folder / "archive-1.started").exists(), bool(expected))
+        self.assertEqual(self.tasks.exists(), not expected)
+        if expected:
+            self.assertTrue(list(self.coder.glob("openspec/changes/archive/*-add-export/tasks.md")))
+
+    def test_WMX_28_missing_shared(self):
+        self.route()
+        self.stage_file(".copier-answers.yml", "_src_path: https://github.com/asutula/starter.git\n")
+        self.stage_file("scripts/check.py", "raise SystemExit('legacy')\n")
+        self.assert_archive_stopped("Restore.*.starter/check.py", ["missing-project-tool"], [])
+
+    def test_WMX_28_markers(self):
+        for marker in (".starter/agent-instructions.md", ".github/workflows/starter.yml"):
+            path = self.root / marker
+            path.parent.mkdir(parents=True)
+            path.touch()
+            with self.assertRaisesRegex(ValueError, "Restore"):
+                plan.archive_checks(self.root, [])
+            path.unlink()
+
+    def test_WMX_28_failed_shared(self):
+        self.route()
+        self.stage_file(".starter/check.py", self.probe + "sys.exit(7)\n")
+        self.assert_archive_stopped("starter/check.py.*failed", ["missing-project-tool"], [".starter/check.py"])
+
+    def test_WMX_29_failed_project(self):
+        self.route()
+        self.stage_file(".starter/check.py", self.probe)
+        self.stage_file("project.py", self.probe + "sys.exit(8)\n")
+        self.assert_archive_stopped("project.py.*failed", [sys.executable, "project.py"],
+                                    [".starter/check.py", "project.py"])
+
+    def test_WMX_29_missing_project(self):
+        self.route()
+        self.stage_file(".starter/check.py", self.probe)
+        self.assert_archive_stopped("missing-project-tool.*failed", ["missing-project-tool"], [".starter/check.py"])
+
+    def test_WMX_29_project_timeout(self):
+        self.route()
+        self.stage_file(".starter/check.py", self.probe)
+
+        def timeout(*args, **kwargs):
+            if args[0] == "slow-check":
+                raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+            return team.run(*args, **kwargs)
+
+        with patch.object(plan, "run", timeout):
+            self.assert_archive_stopped("slow-check.*timed out", ["slow-check"], [".starter/check.py"])
 
     def test_WMX_11_archive_and_verify_again(self):
         self.implement()
