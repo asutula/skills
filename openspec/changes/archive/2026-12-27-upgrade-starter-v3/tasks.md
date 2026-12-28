@@ -17,8 +17,8 @@ Follow the [migration sequence](design.md). Keep the distributed skill changes s
 
 ## 3. Verify the split
 
-- [ ] 3.1 For VER-01 and VER-02 run `python3 .starter/check.py` and `python3 -m unittest discover -s tests -v` separately on a clean checkout. Compare suite coverage with the baseline. In disposable copies break one test and one shared check independently, confirm opposite exit outcomes and verify a clean rerun.
-- [ ] 3.2 Verify VER-04 through VER-06 against the workflow definitions and hosted runs. Check the draft PR and branch push results at the tested SHA, main push filtering, manual dispatch and merge-group coverage. On an isolated failing revision observe a red skills job and green shared job. Confirm both pass on the migration revision and retain run references.
-- [ ] 3.3 Reconcile code, contracts, knowledge, active changes and evidence. Record observations for VER-01 through VER-06, run `python3 openspec/acceptance.py check upgrade-starter-v3` and confirm no historical evidence was rewritten.
+- [x] 3.1 For VER-01 and VER-02 run `python3 .starter/check.py` and `python3 -m unittest discover -s tests -v` separately on a clean checkout. Compare suite coverage with the baseline. In disposable copies break one test and one shared check independently, confirm opposite exit outcomes and verify a clean rerun.
+- [x] 3.2 Verify VER-04 through VER-06 against the workflow definitions and hosted runs. Check the draft PR and branch push results at the tested SHA, main push filtering, manual dispatch and merge-group coverage. On an isolated failing revision observe a red skills job and green shared job. Confirm both pass on the migration revision and retain run references.
+- [x] 3.3 Reconcile code, contracts, knowledge, active changes and evidence. Record observations for VER-01 through VER-06, run `python3 openspec/acceptance.py check upgrade-starter-v3` and confirm no historical evidence was rewritten.
 
 After archive, rerun shared verification and full test discovery on the final tree. Report both results and any outstanding CI or review issues.
