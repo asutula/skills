@@ -57,6 +57,37 @@ specs in a separate commit on the same PR. All three reviewers and CI check
 the final revision before handoff.
 Plain prompt runs work without OpenSpec.
 
+### Verify an archive and refresh installed skills
+
+At each `archive-N`, the orchestrator selects the local checks required by
+the reviewed project. Starter v3 projects always run `python3 .starter/check.py`
+after sync and before the selected commands. That check covers contracts
+and knowledge only. A missing runner blocks the archive. Starter v2 is
+unsupported. Plain OpenSpec projects need no Starter installation.
+
+For example, a Python project can require the following command in its
+project instructions. Supply the arguments at archive time.
+
+```sh
+python3 "$loop" advance "$run" "$stage" \
+  --project-check '["python3","-m","unittest","discover","-s","tests","-v"]'
+```
+
+Repeat the option for each required command in order. Use
+`--no-project-checks` only when none apply. Starter projects require an
+explicit choice. A check failure stops before the archive commit and push.
+Inspect the uncommitted archive and staged work before
+[recovering the run](skills/workmux-pr-loop/SKILL.md#recover).
+
+For symlinked skills, update the source checkout and start a new agent
+session. For copied skills, compare local edits to both `workmux-pr-loop`
+and `rex-pr-loop` before refreshing their full directories in each install
+location, including `.agents/skills` and `.claude/skills` where applicable.
+Keep local test requirements in the target project's instructions. For
+example, retain `pnpm check` there and pass `--project-check '["pnpm","check"]'`
+on archive. Verify the sequence in a disposable checkout before retiring
+any local patches.
+
 ## Delegate an OpenSpec change in Rex
 
 Use [rex-pr-loop](skills/rex-pr-loop/SKILL.md) from the target repository.

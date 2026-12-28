@@ -18,7 +18,7 @@ def shell(command):
     if not isinstance(command, str):
         return "Running command"
     for pattern, label in (
-        (r"scripts/check\.py\b", "Checking repository"),
+        (r"(?<![\w.-])\.starter/check\.py(?=$|[\s'\";&|])", "Checking contracts and knowledge"),
         (r"\b(pytest|unittest|vitest|jest|test|xcodebuild)\b", "Running tests"),
         (r"\bopenspec\s+validate\b|openspec/acceptance\.py", "Validating OpenSpec"),
         (r"\bopenspec\b", "Inspecting plan"),

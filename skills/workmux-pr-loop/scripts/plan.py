@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 
 from team import REVIEWERS, mux, note, require, run
@@ -295,7 +296,34 @@ def undo_completion(state):
     state.pop("completed_tree")
 
 
-def archive(state):
+def starter_project(root):
+    markers = (".starter/check.py", ".starter/agent-instructions.md", ".github/workflows/starter.yml")
+    if any(os.path.lexists(root / path) for path in markers):
+        return True
+    answers = root / ".copier-answers.yml"
+    return answers.is_file() and re.search(
+        r"""(?m)^_src_path:[ \t]*['"]?(?:\S*[/:])?asutula/starter(?:\.git)?/?['"]?[ \t]*(?:#.*)?$""",
+        answers.read_text()) is not None
+
+
+def archive_checks(root, project_checks):
+    """Resolve commands before claiming the stage. None means no selection was made."""
+    commands = []
+    if starter_project(root):
+        script = ".starter/check.py"
+        require((root / script).is_file() and (root / script).resolve() == root / script,
+                f"Restore the missing or linked {script} in {root} before archive")
+        require(project_checks is not None,
+                "Select --project-check for each required command or confirm --no-project-checks")
+        commands.append((sys.executable, script))
+    for command in project_checks or ():
+        require(not any(Path(os.path.normpath(arg)).parts[-2:] == ("scripts", "check.py")
+                        for arg in command), "Retired runner. Select the project's own check instead")
+        commands.append(command)
+    return commands
+
+
+def archive(state, commands):
     root, name, head = Path(state["coder_path"]), state["change"], state["head"]
     source = change_path(name)
     if state.get("review_tasks"):
@@ -313,8 +341,13 @@ def archive(state):
     specs = [p.replace(source + "/", "", 1) for p in deltas if p.endswith("/spec.md")]
     targets = ["openspec/" + p for p in specs]
     require(not targets or receipt["specsUpdated"] is True, "OpenSpec did not sync specifications")
-    if (root / "scripts/check.py").is_file():
-        run(sys.executable, "scripts/check.py", cwd=root, timeout=1800)
+    for command in commands:
+        try:
+            run(*command, cwd=root, timeout=1800)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+            raise RuntimeError(f"Archive check {command} failed. Inspect the uncommitted archive "
+                               f"in {root} before recovery. {error}") from error
+    require(git(root, "rev-parse", "HEAD") == head, "HEAD changed during archive")
     require(not git(root, "diff", "--cached", "--name-only", expected), "Unexpected staged archive edits")
     git(root, "add", "-A", "--", source, dest, *targets)
     tree = git(root, "write-tree")

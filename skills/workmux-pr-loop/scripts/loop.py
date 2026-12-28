@@ -281,7 +281,7 @@ def claim(directory, stage):
     marker.touch(exist_ok=False)
 
 
-def after_reviews(directory, state, number):
+def after_reviews(directory, state, number, project_checks=None):
     archiving = state["stage"].startswith("archive-")
     if archiving:
         plan.archive_instructions(state)
@@ -303,6 +303,8 @@ def after_reviews(directory, state, number):
     if archiving:
         require(coder_checkout(state) == state["head"],
                 "Checkout changed before archive")
+        if not state["requests"] and not failed:
+            commands = plan.archive_checks(Path(state["coder_path"]), project_checks)
     claim(directory, state["stage"])
     if state["requests"] or failed:
         if "completed_tree" in state:
@@ -313,7 +315,7 @@ def after_reviews(directory, state, number):
         state["stage"] = f"code-{int(number) + 1}"
         launch(directory, state)
     elif archiving:
-        archived = plan.archive(state)
+        archived = plan.archive(state, commands)
         note(directory, f"Archive {archived[:10]}   →   fresh review and checks")
         publish_revision(directory, state, int(number) + 1, archived, None)
     elif state.get("change") and not state.get("archive"):
@@ -339,8 +341,10 @@ def publish_revision(directory, state, number, tip, message):
     launch(directory, state)
 
 
-def advance(directory, state, stage):
+def advance(directory, state, stage, project_checks=None):
     require(stage == state["stage"] and stage != "ready", "Read status for the current stage")
+    require(project_checks is None or stage.startswith("archive-"),
+            "Use --project-check or --no-project-checks only at archive-N")
     require(pull.origin() == (state["remote"], state["repo"]), "Origin changed")
     team = state["team"]
     states = activity(team)
@@ -368,7 +372,7 @@ def advance(directory, state, stage):
             threads.verify(state)
     try:
         if phase in ("checks", "archive"):
-            return after_reviews(directory, state, number)
+            return after_reviews(directory, state, number, project_checks)
         if phase == "review":
             pending = threads.verify(state, results)
         claim(directory, stage)
@@ -382,6 +386,14 @@ def advance(directory, state, stage):
     except BaseException:
         note(directory, f"Stopped during {stage}   •   inspect GitHub and Rex")
         raise
+
+
+def project_command(value):
+    args = json.loads(value)
+    if not (isinstance(args, list) and args and all(isinstance(arg, str) and "\0" not in arg
+                                                   for arg in args) and args[0].strip()):
+        raise argparse.ArgumentTypeError("Expected a JSON argument array with a nonblank executable")
+    return args
 
 
 def main():
@@ -402,6 +414,11 @@ def main():
     step = commands.add_parser("advance", help="publish the specified stage and start the next")
     step.add_argument("directory", type=Path)
     step.add_argument("stage")
+    selection = step.add_mutually_exclusive_group()
+    selection.add_argument("--project-check", dest="project_checks", action="append", type=project_command,
+                           metavar="JSON", help="post-archive command as a JSON argument array (repeatable)")
+    selection.add_argument("--no-project-checks", dest="project_checks", action="store_const", const=[],
+                           help="confirm no project checks apply after archive")
     args = parser.parse_args()
     if args.action == "start":
         start(args)
@@ -414,7 +431,7 @@ def main():
     if args.action == "status":
         inspect(state, args.wait)
     else:
-        advance(args.directory, state, args.stage)
+        advance(args.directory, state, args.stage, args.project_checks)
 
 
 if __name__ == "__main__":

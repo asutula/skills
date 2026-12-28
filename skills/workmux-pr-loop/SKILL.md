@@ -128,11 +128,34 @@ them for the next round.
 Read the archive instructions returned by status. Follow the project's
 lifecycle actions in the coder checkout, checking acceptance, exceptions and
 knowledge references as applicable. Stop on any unresolved prerequisite.
-Advance this stage only once those steps are complete. The runner invokes
-`openspec archive`, verifies the archive and synced specs, runs
-`scripts/check.py` if present, commits and pushes to the same PR. Follow
-any completion actions and inspect the archive commit. All three reviewers and
-checks must clear that revision. Keep the PR open.
+Before each archive attempt, read the reviewed coder checkout's project
+instructions. Identify every required local post-archive command. Resolve
+uncertainty before advancing. Supply one JSON argument array per command
+in order. For example, if the project requires `pnpm check`, run
+
+```sh
+python3 "$loop" advance "$run" "$stage" --project-check '["pnpm","check"]'
+```
+
+Use this command in place of the ordinary advance in step 4. Repeat
+`--project-check` for additional commands. Pass trusted arguments directly,
+keep secrets out and use a project script for pipelines. Never execute
+extracted prose. If no project checks apply, use `--no-project-checks`.
+Starter requires an explicit selection. Other OpenSpec projects may omit
+both options when no checks apply. Both options are exclusive to archive stages.
+
+The runner verifies the archive and synced specs, runs the mandatory
+`python3 .starter/check.py` for Starter v3, then runs the selected project
+commands in the coder checkout. The shared check covers contracts and
+knowledge only. A missing Starter runner blocks publication. Starter v2
+is unsupported. Only after success does the runner commit and push to
+the same PR. Follow any completion actions and inspect the archive commit.
+All three reviewers and checks must clear that revision. Keep the PR open.
+
+Correct a rejected selection before advancing. If a check fails after
+archive, report the failure and inspect the coder's uncommitted archive,
+staged checklist, HEAD and stage marker. Preserve them for recovery.
+Do not reset the checkout, remove the marker or retry the write blindly.
 
 If the archive round gets feedback, the runner stages a reversal of its own
 archive commit in the coder checkout. Preserve that reversal in the fix

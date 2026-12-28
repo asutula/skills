@@ -69,10 +69,10 @@ def play(directory, interval, session=None):
             emit(turn, type="step_start")
             time.sleep(interval)
             for tool, args in [("read", {"filePath": "tasks.md"}), ("edit", {"filePath": path}),
-                               ("shell", {"command": "python3 scripts/check.py"})]:
+                               ("shell", {"command": "python3 .starter/check.py"})]:
                 emit(turn, type="tool_use", part={"tool": tool, "state": {"status": "completed", "input": args}})
                 time.sleep(interval)
-            overview.activity(turn, "idle", "Checks passed · awaiting review")
+            overview.activity(turn, "idle", "Contracts and knowledge checked · awaiting review")
 
         coder("Coder-0", "review_tally.py")
         sample_tab(root, session, window, suffix, overview)
