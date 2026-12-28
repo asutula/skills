@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -635,7 +636,7 @@ class WorkmuxLoop(LoopFixture):
             loop.inspect(self.state, False)
 
 
-class OpenSpecLoop(LoopFixture):
+class PlanFixture(LoopFixture):
     def setUp(self):
         super().setUp()
         self.state.update(root=str(self.root), change="add-export")
@@ -643,6 +644,156 @@ class OpenSpecLoop(LoopFixture):
         self.path = Path("openspec/changes/add-export")
         self.source = self.root / self.path
         self.tasks = self.coder / self.path / "tasks.md"
+
+    def create(self, team_state, action, branch, *args):
+        self.assertEqual(action, "add")
+        self.assertIn("--headless", args)
+        self.git("worktree", "add", "-b", branch, self.coder, self.base)
+        return json.dumps(dict(worktree_path=str(self.coder), handle=branch))
+
+    def transfer(self):
+        with patch.object(plan, "mux", self.create):
+            plan.transfer(self.folder, self.state)
+        branch = self.git("branch", "--show-current", cwd=self.coder)
+        self.members["coder"] = dict(path=str(self.coder), pane="coder", branch=branch)
+        loop.launch(self.folder, self.state)
+
+    def stage_file(self, path, content):
+        file = self.coder / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(content)
+        self.git("add", path, cwd=self.coder)
+
+
+class ResearchLoop(PlanFixture):
+    question = ("# Does sharing help?\n\n## Purpose\n\nStop after seven cases.\n\n"
+                "## Tasks\n\n- [ ] Measure startup.\n- [ ] Check references.\n")
+    outcome = "\n## Outcome\n\n"
+    reason = "No durable finding: The sample was inconclusive.\n"
+
+    def setUp(self):
+        super().setUp()
+        starter = Path(__file__).resolve().parents[1] / "openspec"
+        for folder in ("schemas", "presets"):
+            shutil.copytree(starter / folder, self.root / "openspec" / folder)
+        shutil.copy(starter / "config.yaml", self.root / "openspec")
+        self.git("add", "openspec")
+        self.git("commit", "-qm", "Install research schema")
+        self.base = self.state["base_sha"] = self.git("rev-parse", "HEAD")
+        template = (starter / "schemas/research/templates/tasks.md").read_text()
+        self.proposal = self.question + "\n" + template[template.index("## Outcome"):]
+        self.completed = self.question.replace("[ ]", "[x]") + self.outcome
+
+    def start(self, preset="research"):
+        team.run("openspec", "new", "change", self.state["change"], "--preset", preset, cwd=self.root)
+        (self.source / "tasks.md").write_text(self.proposal)
+        self.transfer()
+
+    def test_WMX_32_review_and_archive_research(self):
+        self.start()
+        outcome = self.completed + "- `tests/startup`\ntests/isolation\n"
+        self.stage_file(self.tasks, outcome)
+        self.stage_file("knowledge/tests/startup.md", "# Startup")
+        self.stage_file("knowledge/tests/isolation.md", "# Isolation")
+        self.stage_file(self.path / "findings.md", "Saved six starts.")
+        self.code("measurements")
+        implementation = self.state["head"]
+        self.assertIn("## Outcome", self.brief("coder"))
+        for role in team.REVIEWERS:
+            self.assertIn("findings.md", self.brief(role))
+        self.approve()
+        self.assertEqual(self.state["stage"], "archive-1")
+        self.advance()
+        archive = self.coder / self.state["archive"]
+        self.assertEqual((archive / "tasks.md").read_text(), outcome)
+        self.assertEqual((archive / "findings.md").read_text(), "Saved six starts.")
+        self.assertTrue(self.draft)
+        self.approve()
+        self.assertEqual(self.state["stage"], "ready")
+        for head in (implementation, self.state["head"]):
+            self.assertIn(head, self.checked_heads)
+            self.assertEqual(sum(post["commit_id"] == head for post in self.posts), 3)
+
+    def test_WMX_33_no_durable_finding(self):
+        self.proposal = self.question
+        self.start()
+        self.stage_file(self.tasks, self.completed + self.reason)
+        self.code("measurements")
+        self.assertEqual(self.state["stage"], "review-1")
+
+    def test_WMX_33_34_review_task_stays_open_until_approval(self):
+        self.state["review_tasks"] = plan.review_tasks([("2", "engineering", "Check references.")])
+        self.start()
+        pending = self.question.replace("[ ]", "[x]", 1) + self.outcome
+        self.stage_file(self.tasks, pending)
+        evidence = {"2": "Independent reference check only"}
+        with self.assertRaisesRegex(ValueError, "Outcome"):
+            self.code("measurements", task_evidence=evidence)
+        self.stage_file(self.tasks, pending + self.reason)
+        self.code("rechecked measurements", task_evidence=evidence)
+        self.assertEqual(self.tasks.read_text(), pending + self.reason)
+        self.approval("behavior")
+        self.approval("failure")
+        self.approval("engineering", task_evidence={"2": "Verified the sample size and conclusion."})
+        self.advance()
+        self.advance()
+        archive = self.coder / self.state["archive"]
+        self.assertEqual((archive / "tasks.md").read_text(), self.completed + self.reason)
+
+    def test_WMX_34_protect_research_plan(self):
+        self.start()
+        valid = self.completed + self.reason
+        for text, error in [
+                (valid.replace("sharing", "caching"), "task definitions"),
+                (valid.replace("seven", "two"), "task definitions"),
+                (valid.replace("Measure startup", "Skip startup"), "task definitions"),
+                (valid.replace("- [x] Measure startup.\n", ""), "task definitions"),
+                (valid.replace("[x]", "[ ]", 1), "incomplete"),
+                (self.completed.split("## Outcome")[0], "Outcome"),
+                (self.completed, "Outcome"),
+                (self.completed + "<!-- pending -->", "Outcome"),
+                (self.completed + "No durable finding: <reason>", "Outcome"),
+                (self.completed + "tests/missing", "Unknown research OKF"),
+                (valid + self.outcome + self.reason, "Outcome"),
+                (valid + "- [x] Add work.\n", "Outcome"),
+                (valid + "## New section\n", "Outcome")]:
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, error):
+                self.stage_file(self.tasks, text)
+                self.code("measurements")
+        self.assertNotIn("pull", self.state)
+
+    def test_WMX_34_restrict_research_files(self):
+        self.start()
+        self.stage_file(self.tasks, self.completed + self.reason)
+        findings = self.tasks.with_name("findings.md")
+        findings.symlink_to("tasks.md")
+        self.git("add", findings, cwd=self.coder)
+        with self.assertRaisesRegex(ValueError, "regular research findings"):
+            self.code("measurements")
+        findings.unlink()
+        self.stage_file(findings, "Measured seven cases.")
+        for path in ("notes.md", "nested/findings.md", "acceptance.jsonl", "../other/findings.md"):
+            self.stage_file(self.path / path, "unexpected")
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "plan changed"):
+                self.code("measurements")
+            self.git("rm", str(self.path / path), cwd=self.coder)
+        self.assertNotIn("pull", self.state)
+
+    def test_WMX_34_maintenance_has_no_research_exception(self):
+        self.start("maintenance")
+        self.stage_file(self.tasks, self.completed + self.reason)
+        with self.assertRaisesRegex(ValueError, "task definitions"):
+            self.code("measurements")
+        self.stage_file(self.tasks, self.proposal.replace("[ ]", "[x]"))
+        self.stage_file(self.path / "findings.md", "unexpected")
+        with self.assertRaisesRegex(ValueError, "plan changed"):
+            self.code("measurements")
+        self.assertNotIn("pull", self.state)
+
+
+class OpenSpecLoop(PlanFixture):
+    def setUp(self):
+        super().setUp()
         self.spec = Path("specs/csv-export/spec.md")
         (self.source / self.spec).parent.mkdir(parents=True)
         (self.source / self.spec).write_text("""# Spec Delta
@@ -665,19 +816,6 @@ Export SHALL include the header.
         (self.source / "design.md").write_text("# CSV design")
         (self.source / "tasks.md").write_text("- [ ] 1.1 Verify CSV-01\n")
         self.git("add", str(self.path / "proposal.md"))
-
-    def create(self, team_state, action, branch, *args):
-        self.assertEqual(action, "add")
-        self.assertIn("--headless", args)
-        self.git("worktree", "add", "-b", branch, self.coder, self.base)
-        return json.dumps(dict(worktree_path=str(self.coder), handle=branch))
-
-    def transfer(self):
-        with patch.object(plan, "mux", self.create):
-            plan.transfer(self.folder, self.state)
-        branch = self.git("branch", "--show-current", cwd=self.coder)
-        self.members["coder"] = dict(path=str(self.coder), pane="coder", branch=branch)
-        loop.launch(self.folder, self.state)
 
     def implement(self):
         self.transfer()
@@ -933,6 +1071,18 @@ Export SHALL include the header.
             self.advance()
         self.assertNotIn("pull", self.state)
 
+    def test_WMX_34_behavioral_has_no_research_exception(self):
+        self.transfer()
+        done = "- [x] 1.1 Verify CSV-01\n"
+        self.stage_file(self.tasks, done + "\n## Outcome\n\nNo durable finding: Inconclusive.\n")
+        with self.assertRaisesRegex(ValueError, "task definitions"):
+            self.code("header")
+        self.stage_file(self.tasks, done)
+        self.stage_file(self.path / "findings.md", "unexpected")
+        with self.assertRaisesRegex(ValueError, "plan changed"):
+            self.code("header")
+        self.assertNotIn("pull", self.state)
+
     def test_WMX_10_acceptance_gate_and_other_changes(self):
         gate = self.root / "openspec/acceptance.py"
         gate.write_text("import sys\nif sys.argv[1] == 'check': sys.exit('missing evidence')\n")
@@ -952,12 +1102,6 @@ Export SHALL include the header.
         with self.assertRaisesRegex(ValueError, "plan changed"):
             self.advance()
         self.assertNotIn("pull", self.state)
-
-    def stage_file(self, path, content):
-        file = self.coder / path
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(content)
-        self.git("add", path, cwd=self.coder)
 
     probe = """import json, subprocess, sys
 from pathlib import Path

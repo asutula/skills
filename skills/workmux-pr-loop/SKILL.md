@@ -114,6 +114,13 @@ Leave exactly the assigned checkboxes open. Inspect the coder's private
 against the worktree and test results. A review-only task can say so.
 Stop for the developer if the agreement needs revision.
 
+For Starter's `research` schema, keep the question, purpose, stopping criterion
+and task wording intact. Have the coder fill the final `## Outcome` in
+`tasks.md` with one verified OKF concept ID per line or a single
+`No durable finding: <reason>` line. The coder may include supporting evidence
+in a regular `findings.md` beside `tasks.md`. Check the references and any
+knowledge changes before publication. Review the evidence again after archive.
+
 During **review-N**, compare against the proposal commit. Check each assigned
 reviewer's private `task_evidence` against the current revision, including
 after fixes and archive. Require concrete observations covering the assigned

@@ -186,23 +186,61 @@ def transfer(directory, state):
     state.update(head=proposal, proposal=proposal, coder_path=str(root), schema=info["schemaName"])
 
 
+def research_plan(root, text, *, proposal):
+    """Separate only the final Starter evidence slot from the agreed checklist."""
+    sections = re.split(r"(?m)^## Outcome[ \t]*$", text)
+    if proposal and len(sections) == 1:
+        return text
+    require(len(sections) == 2, "Expected one final ## Outcome in research tasks.md")
+    plan, outcome = sections
+    outcome = outcome.strip()
+    if proposal and (not outcome or re.fullmatch(r"<!--.*-->", outcome)):
+        return plan.rstrip("\n")
+
+    # Match Starter's check_research format even while independent reviews
+    # leave the checklist open and Starter defers its own outcome check.
+    if re.fullmatch(r"No durable finding: [^<\s].+", outcome):
+        return plan.rstrip("\n")
+    error = "Expected one OKF ID per line or 'No durable finding: <reason>' in ## Outcome"
+    require(outcome, error)
+    for line in outcome.splitlines():
+        if not line.strip():
+            continue
+        concept = line.strip().removeprefix("- ").strip("`")
+        require(re.fullmatch(r"[\w-]+(?:/[\w-][\w.-]*)*", concept)
+                and concept.split("/")[-1] not in {"index", "log"}, error)
+        if not proposal:
+            entry = git(root, "ls-tree", "HEAD", "--", f"knowledge/{concept}.md")
+            require(entry.startswith(("100644 blob ", "100755 blob ")), f"Unknown research OKF concept {concept}")
+    return plan.rstrip("\n")
+
+
 def verify(state, archive=False):
     root, name = Path(state["coder_path"]), state["change"]
     path = change_path(name)
     initial = state["proposal"]
-    # Only checklist progress and acceptance observations may change in the agreed plan.
     changed = names(root, "diff", "--no-renames", "--name-only", "-z", initial, "HEAD", "--",
                     "openspec/changes", "openspec/specs", "openspec/workflow.py", "openspec/acceptance.py")
     tasks = f"{path}/tasks.md"
-    require(changed <= {tasks, f"{path}/acceptance.jsonl"}, "Agreed OpenSpec plan changed")
+    research = state["schema"] == "research"
+    evidence = f"{path}/findings.md" if research else f"{path}/acceptance.jsonl"
+    require(changed <= {tasks, evidence}, "Agreed OpenSpec plan changed")
+    if research and evidence in changed:
+        require(git(root, "ls-tree", "HEAD", "--", evidence).startswith("100644 blob "),
+                "Expected a regular research findings.md")
     info = instructions(root, name, "apply")
     expected = {} if archive else state.get("review_tasks", {})
     remaining = pending_reviews(state, info) if expected else {}
     require(info["schemaName"] == state["schema"] and remaining.keys() == expected.keys()
             and info["state"] == ("ready" if expected else "all_done")
             and info["progress"]["remaining"] == len(expected), "OpenSpec implementation is incomplete")
+
     def checklist(ref):
-        return re.sub(r"(?m)^([-*+] +)\[[xX ]\]", r"\1[ ]", git(root, "show", f"{ref}:{tasks}"))
+        text = git(root, "show", f"{ref}:{tasks}")
+        if research:
+            text = research_plan(root, text, proposal=ref == initial)
+        return re.sub(r"(?m)^([-*+] +)\[[xX ]\]", r"\1[ ]", text)
+
     require(checklist(initial) == checklist("HEAD"), "OpenSpec task definitions changed")
     run("openspec", "validate", name, "--type", "change", "--strict", cwd=root)
     if state["schema"] == "spec-driven" and (root / "openspec/acceptance.py").is_file():
@@ -213,6 +251,12 @@ def verify(state, archive=False):
 def assignment(state, role):
     name = state["change"]
     reference = f"Compare against the agreed plan in {state['proposal']}:{change_path(name)}."
+    if state["schema"] == "research":
+        reference += """
+Preserve the research question, purpose and task definitions. The final ## Outcome
+in tasks.md must list verified OKF IDs, one per line, or 'No durable finding: <reason>'.
+Supporting findings.md beside tasks.md is optional. Check the evidence and references.
+Research does not authorize implementation or contract changes."""
     routing = ""
     if state.get("review_tasks"):
         routing = f"""

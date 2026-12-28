@@ -55,6 +55,12 @@ the review evidence. Once all three reviewers approve and checks clear, the
 runner completes the assigned checkboxes, archives the change and syncs the
 specs in a separate commit on the same PR. All three reviewers and CI check
 the final revision before handoff.
+
+For Starter research, the coder records OKF references or a reason for
+retaining nothing in the final `## Outcome` of `tasks.md`. Supporting
+`findings.md` is optional. The runner still checks the original question,
+stopping criterion and task definitions before publication.
+
 Plain prompt runs work without OpenSpec.
 
 ### Verify an archive and refresh installed skills
