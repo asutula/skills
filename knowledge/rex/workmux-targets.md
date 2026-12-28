@@ -3,9 +3,9 @@ type: Observation
 title: Target workmux agents in Rex
 description: "Which identifiers workmux accepts for status, wait and send in a dedicated Rex session."
 tags: [explanation]
-generated: { by: agent/codex, at: "2026-12-24T14:14:02Z" }
+generated: { by: agent/codex, at: "2026-12-28T03:06:50Z" }
 status: stable
-code_refs: [skills/workmux-pr-loop/scripts/team.py, skills/workmux-pr-loop/scripts/loop.py]
+code_refs: [skills/workmux-pr-loop/scripts/team.py, skills/workmux-pr-loop/scripts/loop.py, tests/test_workmux.py]
 sources:
   - resource: "Rex 1.0.1 and workmux 0.1.287 on macOS with simulated agents, 2026-12-19"
     id: probe
@@ -27,7 +27,7 @@ The Agents preview follows the bottom of the captured terminal. On a 96-row test
 
 With workmux 0.1.290, a 68% preview kept the coder and all three reviewer rows visible in the Agents dashboard at both 160×20 and 160×83.[^four]
 
-The [repository checks](../shared/repository-checks.md) use simulated dispatch. Repeat the private server exercise when changing backends or updating workmux. Check real Codex hook availability separately.
+The offline skills suite uses simulated dispatch in `tests/test_workmux.py`. Run it separately from the [shared checks](../shared/repository-checks.md). Repeat the private server exercise when changing backends or updating workmux. Check real Codex hook availability separately.
 
 [^probe]: Local Rex 1.0.1 and workmux 0.1.287 on macOS with simulated agents, 2026-12-19.
 

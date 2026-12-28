@@ -96,7 +96,11 @@ or resuming implementation, after a merge or rebase and again before archive.
 2. When ready to execute, run `openspec instructions apply --change <name> --json`.
    Follow lifecycle actions. Keep `tasks.md` as the shared plan. Mark tasks
    complete as verified. Leave blocked tasks open with the blocker and next step.
-   When introducing a test suite, [connect it to the shared checks](../knowledge/shared/repository-checks.md#add-application-tests).
+   Follow project-specific verification instructions. Run relevant tests
+   and builds, verify application behavior and [integrate new suites into
+   project CI](../knowledge/shared/repository-checks.md#add-application-tests).
+   Record behavioral acceptance evidence. A passing starter check alone
+   says nothing about application behavior.
 3. Review [durable knowledge](../knowledge/shared/maintain-knowledge.md)
    after substantial work. For behavioral changes follow
    [acceptance](../openspec/acceptance.md) before syncing.
@@ -125,6 +129,7 @@ planning session or warning about another change does not authorize archive.
    Once eligible, run `openspec archive <name> --yes`. Sync behavioral
    specs only through archive. Never move a change by hand.
 4. Confirm the archive and any published spec changes. Run
-   `python3 scripts/check.py` on the final tree. Report the change name,
-   archive location, results, authorized exceptions and unresolved work.
+   `python3 .starter/check.py` and applicable project checks on the final
+   tree. Report the change name, archive location, results, authorized
+   exceptions and unresolved work.
    Report any failure after archive explicitly.
