@@ -17,4 +17,4 @@ Follow the [archive design](design.md). Keep tests offline and use disposable Gi
 ## 3. Verify the distributed skills
 
 - [x] 3.1 Run focused unittest discovery for `test_workmux.py` and `test_activity.py`, then `python3 -m unittest discover -s tests -v` and the current contributor checks (`python3 scripts/check.py` on the v2 baseline). Keep contributor verification separate from target execution.
-- [ ] 3.2 Reconcile the code, contracts, concurrent diagnostics work and knowledge. Record observations for all 12 scoped IDs and run `python3 openspec/acceptance.py check update-pr-loop-verification`. Report changed files, results, limitations and downstream refresh steps.
+- [x] 3.2 Reconcile the code, contracts, concurrent diagnostics work and knowledge. Record observations for all 12 scoped IDs and run `python3 openspec/acceptance.py check update-pr-loop-verification`. Report changed files, results, limitations and downstream refresh steps.
