@@ -114,11 +114,38 @@ Leave exactly the assigned checkboxes open. Inspect the coder's private
 against the worktree and test results. A review-only task can say so.
 Stop for the developer if the agreement needs revision.
 
+If Starter reports workflow drift, pause **code-N**. Inspect the changed
+instructions in the coder checkout and review their effect on completed and
+pending tasks with the developer. Wait for their explicit review. A planned
+edit, a completed checklist or an entry supplied by a worker cannot substitute
+for it. Never let a worker acknowledge drift. With the developer's identity
+and the agreed impact, run this from the original checkout.
+
+```sh
+python3 "$loop" review-workflow "$run" --by "$reviewer" --note "$impact"
+```
+
+This invokes `python3 openspec/workflow.py review NAME --by ... --note ...`
+in the coder checkout, reruns `python3 openspec/workflow.py check NAME` and
+saves a fingerprint of the reviewed log privately. On success, use the
+[recovery instructions](#recover) to resume the same coder and stage. Ask
+the coder to recheck affected work and replace the blocked result. Include
+the reviewed append in the implementation commit. Repeat for later drift.
+Withhold publication and archive if review is pending, a check is unavailable
+or fails, or the log differs. Inspect any unconfirmed append with the
+developer and restore the last confirmed log before recording a fresh review.
+Never run the review command automatically.
+
+For behavioral, maintenance and research work in Starter, the coder may add
+or revise supporting evidence in a regular, non-executable `findings.md`
+directly beside the selected `tasks.md`. Check the findings against the plan
+at every revision and after archive. Keep behavioral acceptance evidence
+in `acceptance.jsonl`. Only research permits editing the outcome.
+
 For Starter's `research` schema, keep the question, purpose, stopping criterion
 and task wording intact. Have the coder fill the final `## Outcome` in
 `tasks.md` with one verified OKF concept ID per line or a single
-`No durable finding: <reason>` line. The coder may include supporting evidence
-in a regular `findings.md` beside `tasks.md`. Check the references and any
+`No durable finding: <reason>` line. Check the references and any
 knowledge changes before publication. Review the evidence again after archive.
 
 During **review-N**, compare against the proposal commit. Check each assigned

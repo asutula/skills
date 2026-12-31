@@ -30,7 +30,8 @@ class OrchestratorTab(unittest.TestCase):
             stack.enter_context(patch.object(Path, "home", return_value=home))
             stack.enter_context(patch.object(sys, "argv", ["loop.py", "start", *args]))
             stack.enter_context(patch.object(sys, "stdin", io.StringIO("plain prompt")))
-            stack.enter_context(patch.object(loop.shutil, "which", return_value="tool"))
+            stack.enter_context(patch.object(loop.shutil, "which", side_effect=lambda tool:
+                                None if tool == "openspec" and "--change" not in args else "tool"))
             stack.enter_context(patch.object(loop, "run", return_value=str(Path.cwd())))
             stack.enter_context(patch.object(pull, "origin", return_value=("url", "org/repo")))
             stack.enter_context(patch.object(pull, "base_revision", return_value=("main", "abc")))
@@ -69,10 +70,11 @@ class OrchestratorTab(unittest.TestCase):
             rex.assert_called_with("rex", "-S", "unix:///test", "window", "rename",
                                    "-s", "session:source", "window:caller", change)
 
-    def test_WMX_17_plain_prompt_or_unverified_pane(self):
+    def test_WMX_17_42_plain_prompt_without_openspec_or_unverified_pane(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(team, "run") as rex:
             rex.return_value = json.dumps(self.view)
-            self.start(Path(tmp), "export", "--orchestrator-pane", "block:caller")
+            state = self.start(Path(tmp), "export", "--orchestrator-pane", "block:caller")
+            self.assertNotIn("workflow.jsonl", loop.assignment(state, "coder"))
             self.start(Path(tmp), "--change", "export")
             rex.assert_not_called()
             self.start(Path(tmp), "--change", "export", "--orchestrator-pane", "block:missing")
@@ -664,6 +666,29 @@ class PlanFixture(LoopFixture):
         file.write_text(content)
         self.git("add", path, cwd=self.coder)
 
+    def csv_plan(self):
+        self.spec = Path("specs/csv-export/spec.md")
+        (self.source / self.spec).parent.mkdir(parents=True)
+        (self.source / self.spec).write_text("""# Spec Delta
+
+## Purpose
+
+Export data as comma-separated tables including headers for empty reports.
+
+## ADDED Requirements
+
+### Requirement: Header
+Export SHALL include the header.
+
+#### Scenario: CSV-01 Empty table
+- **WHEN** the table is empty
+- **THEN** the file includes the header
+""")
+        (self.source / "proposal.md").write_text(
+            "# CSV\n\n## Why\n\nShare reports.\n\n## What Changes\n\n- Add export.\n\n## Impact\n\nCSV.\n")
+        (self.source / "design.md").write_text("# CSV design")
+        (self.source / "tasks.md").write_text("- [ ] 1.1 Verify CSV-01\n")
+
 
 class ResearchLoop(PlanFixture):
     question = ("# Does sharing help?\n\n## Purpose\n\nStop after seven cases.\n\n"
@@ -768,7 +793,7 @@ class ResearchLoop(PlanFixture):
         findings = self.tasks.with_name("findings.md")
         findings.symlink_to("tasks.md")
         self.git("add", findings, cwd=self.coder)
-        with self.assertRaisesRegex(ValueError, "regular research findings"):
+        with self.assertRaisesRegex(ValueError, "regular non-executable.*findings"):
             self.code("measurements")
         findings.unlink()
         self.stage_file(findings, "Measured seven cases.")
@@ -779,7 +804,7 @@ class ResearchLoop(PlanFixture):
             self.git("rm", str(self.path / path), cwd=self.coder)
         self.assertNotIn("pull", self.state)
 
-    def test_WMX_34_maintenance_has_no_research_exception(self):
+    def test_WMX_34_42_nonstarter_maintenance_has_no_research_exception(self):
         self.start("maintenance")
         self.stage_file(self.tasks, self.completed + self.reason)
         with self.assertRaisesRegex(ValueError, "task definitions"):
@@ -791,30 +816,335 @@ class ResearchLoop(PlanFixture):
         self.assertNotIn("pull", self.state)
 
 
+class StarterLoop(PlanFixture):
+    impact = "Keep the completed CSV check. Rerun the suite before archive."
+
+    def setUp(self):
+        super().setUp()
+        project = Path(__file__).resolve().parents[1]
+        for folder in ("schemas", "presets", "skills"):
+            shutil.copytree(project / "openspec" / folder, self.root / "openspec" / folder)
+        for file in ("AGENTS.md", ".starter/agent-instructions.md", "openspec/acceptance.md",
+                     "openspec/config.yaml", "openspec/workflow.py", "openspec/change_links.py",
+                     "openspec/acceptance.py"):
+            (self.root / file).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(project / file, self.root / file)
+        (self.root / ".starter/check.py").write_text(
+            "from pathlib import Path\nassert list(Path('openspec/changes/archive').glob('*-add-export/tasks.md'))\n")
+        (self.root / ".gitignore").write_text("__pycache__/\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "Install Starter workflows")
+        self.base = self.state["base_sha"] = self.git("rev-parse", "HEAD")
+        self.log = self.tasks.with_name("workflow.jsonl")
+        self.findings = self.tasks.with_name("findings.md")
+
+    def start(self, preset="maintenance"):
+        team.run(sys.executable, "openspec/workflow.py", "new", self.state["change"],
+                 "--preset", preset, cwd=self.root)
+        if preset == "behavioral":
+            self.csv_plan()
+            proposal = self.source / "proposal.md"
+            proposal.write_text(proposal.read_text() + "Update AGENTS.md with the CSV check.\n")
+        else:
+            (self.source / "tasks.md").write_text("- [ ] Verify CSV and update AGENTS.md if needed.\n")
+        self.transfer()
+        done = self.tasks.read_text().replace("[ ]", "[x]")
+        if preset == "research":
+            done += "\n## Outcome\n\nNo durable finding: The sample was inconclusive.\n"
+        self.stage_file(self.tasks, done)
+
+    def workflow(self, action, *args):
+        return team.run(sys.executable, "openspec/workflow.py", action, self.state["change"],
+                        *args, cwd=self.coder)
+
+    def review(self):
+        argv = ["loop.py", "review-workflow", str(self.folder), "--by", "Test developer", "--note", self.impact]
+        with patch.object(sys, "argv", argv), patch.object(Path, "cwd", return_value=self.root):
+            loop.main()
+        self.state = json.loads((self.folder / "run.json").read_text())
+        self.members = self.state["team"]["members"]
+        self.git("add", self.log, cwd=self.coder)
+
+    def test_WMX_35_36_pause_and_resume_same_coder(self):
+        self.start()
+        baseline = self.log.read_bytes()
+        self.assertIn("Never edit workflow.jsonl", self.brief("coder"))
+        self.stage_file("AGENTS.md", "Check CSV headers.\n")
+        with self.assertRaisesRegex(RuntimeError, "workflow changed.*AGENTS.md"):
+            self.workflow("check")
+        self.write("coder", blocked="Review AGENTS.md before resuming")
+        with self.assertRaisesRegex(ValueError, "coder blocked"):
+            self.advance()
+        with self.assertRaisesRegex(RuntimeError, "workflow changed"):
+            self.code("header")
+        self.assertEqual(self.log.read_bytes(), baseline)
+        self.assertNotIn("pull", self.state)
+        self.review()
+        self.workflow("check")
+        self.assertEqual(self.state["stage"], "code-1")
+        self.assertEqual(len(self.turns), 1)
+        entry = json.loads(self.log.read_bytes()[len(baseline):])
+        self.assertEqual((entry["by"], entry["note"]), ("Test developer", self.impact))
+        self.code("rechecked")
+        self.assertEqual(self.state["stage"], "review-1")
+        for role in team.REVIEWERS:
+            self.assertIn("Never edit workflow.jsonl", self.brief(role))
+
+    def test_WMX_36_worker_cannot_supply_review(self):
+        self.start("research")
+        baseline = self.log.read_bytes()
+        self.stage_file("AGENTS.md", "Verify CSV.\n")
+        self.workflow("review", "--by", "Test developer", "--note", self.impact)
+        self.workflow("check")
+        self.git("add", self.log, cwd=self.coder)
+        with self.assertRaisesRegex(ValueError, "Unconfirmed"):
+            self.code("measurements")
+        with self.assertRaisesRegex(ValueError, "Unconfirmed"):
+            self.review()
+        self.assertNotIn("pull", self.state)
+        self.log.write_bytes(baseline)
+        self.review()
+        self.stage_file(self.findings, "Sample was inconclusive.\n")
+        self.code("checked measurements")
+        self.assertEqual(self.state["stage"], "review-1")
+
+    def acceptance(self):
+        team.run(sys.executable, "openspec/acceptance.py", "record", self.state["change"],
+                 "passed", "CSV-01", "--by", "fixture", "--revision", "local", "--environment", "test",
+                 "--method", "simulated", "--evidence", "Empty table has header", cwd=self.coder)
+        self.git("add", self.tasks.with_name("acceptance.jsonl"), cwd=self.coder)
+
+    def test_WMX_35_36_behavioral_stale_review_and_missing_check(self):
+        self.start("behavioral")
+        self.stage_file("AGENTS.md", "Check CSV.\n")
+        self.review()
+        self.acceptance()
+        self.stage_file("AGENTS.md", "Check CSV twice.\n")
+        with self.assertRaisesRegex(RuntimeError, "workflow changed"):
+            self.code("header")
+        self.review()
+        script = self.coder / "openspec/workflow.py"
+        script.rename(self.coder / "missing.py")
+        self.git("add", "-A", cwd=self.coder)
+        with self.assertRaisesRegex(ValueError, "Missing or linked"):
+            self.code("header")
+        self.assertNotIn("pull", self.state)
+        (self.coder / "missing.py").rename(script)
+        self.git("add", "-A", cwd=self.coder)
+        self.code("rechecked")
+        self.approve()
+        script.unlink()
+        with self.assertRaisesRegex(ValueError, "Inspect and commit"):
+            self.advance()
+        with self.assertRaisesRegex(ValueError, "Missing or linked openspec/workflow.py"):
+            plan.archive_instructions(self.state)
+        self.assertTrue(self.tasks.is_file())
+        self.assertTrue(self.draft)
+
+    def test_WMX_38_require_existing_baseline_and_regular_log(self):
+        self.start()
+        original = self.log.read_bytes()
+        self.git("rm", self.log, cwd=self.coder)
+        with self.assertRaisesRegex(ValueError, "regular non-executable"):
+            self.code("header")
+        for mode in ("linked", "executable", "empty", "truncated", "rewritten"):
+            with self.subTest(mode=mode):
+                if mode == "linked":
+                    self.log.symlink_to("tasks.md")
+                else:
+                    self.log.write_bytes(dict(empty=b"", truncated=original[:-1],
+                                              rewritten=b" " + original).get(mode, original))
+                    if mode == "executable":
+                        self.log.chmod(0o755)
+                self.git("add", self.log, cwd=self.coder)
+                with self.assertRaisesRegex(ValueError, "regular non-executable|history"):
+                    self.code("header")
+                self.log.unlink()
+        self.log.write_bytes(original)
+        self.git("add", self.log, cwd=self.coder)
+        self.git("commit", "-qm", "restore baseline", cwd=self.coder)
+        with patch.dict(self.state, proposal=self.base), self.assertRaisesRegex(ValueError, "workflow.jsonl"):
+            plan.verify(self.state)
+        self.assertNotIn("pull", self.state)
+
+    def test_WMX_38_validate_each_record_before_matching_last_entry(self):
+        self.start()
+        original = self.log.read_bytes()
+        self.stage_file("AGENTS.md", "Verify headers.\n")
+        self.review()
+        valid = self.log.read_bytes()[len(original):]
+        entry = json.loads(valid)
+        for field, value in (("by", " "), ("note", "\t"), ("at", "today"), ("inputs", []),
+                             ("inputs", {}), ("inputs", {"file": "bad"}), ("by", None)):
+            with self.subTest(field=field, value=value):
+                bad = json.dumps({**entry, field: value}).encode() + b"\n"
+                self.log.write_bytes(original + bad + valid)
+                self.git("add", self.log, cwd=self.coder)
+                with self.assertRaises(ValueError) as failure:
+                    self.code("header")
+                self.assertNotIn("Unconfirmed", str(failure.exception))
+        for bad in (b"\n", b"{broken}\n", b"{}\n", b"[]\n", b"\xff\n"):
+            with self.subTest(bad=bad):
+                self.log.write_bytes(original + bad + valid)
+                self.git("add", self.log, cwd=self.coder)
+                with self.assertRaises(ValueError):
+                    self.code("header")
+        self.assertNotIn("pull", self.state)
+
+    def test_WMX_36_37_38_history_across_revisions_and_reversal(self):
+        self.start()
+        original = self.log.read_bytes()
+        self.stage_file("AGENTS.md", "Verify CSV.\n")
+        self.review()
+        first = self.log.read_bytes()
+        self.code("header")
+        self.request_fix()
+        self.stage_file("AGENTS.md", "Verify CSV and quotes.\n")
+        replies = {"77": "Added header"}
+        with self.assertRaisesRegex(RuntimeError, "workflow changed"):
+            self.code("updated", **replies)
+        self.review()
+        second = self.log.read_bytes()
+        self.assertTrue(second.startswith(first))
+        self.assertEqual(len(second.splitlines()), 3)
+        self.code("rechecked", **replies)
+        self.approve()
+        loop.advance(self.folder, self.state, self.state["stage"], [])
+        archive = self.state["head"]
+        self.request_fix()
+        self.assertTrue(self.state["reopened"])
+        self.assertEqual(self.log.read_bytes(), second)
+        for bad in (original + second[len(first):], first, second.replace(b"Test", b"Else", 1),
+                    second.replace(b"\n", b"\r\n"), second + b"{}\n"):
+            self.log.write_bytes(bad)
+            self.git("add", self.log, cwd=self.coder)
+            with self.subTest(bad=bad[-60:]), self.assertRaisesRegex(ValueError, "history|records"):
+                self.code("fixed", **{"78": "Rechecked"})
+        self.log.write_bytes(second)
+        self.git("add", self.log, cwd=self.coder)
+        other = self.path.parent / "other/workflow.jsonl"
+        self.stage_file(other, second.decode())
+        with self.assertRaisesRegex(ValueError, "plan changed"):
+            self.code("fixed", **{"78": "Rechecked"})
+        self.assertEqual(self.git("rev-parse", self.members["coder"]["branch"], cwd=self.remote), archive)
+        self.git("rm", other, cwd=self.coder)
+        self.stage_file("AGENTS.md", "Verify CSV, quotes and whitespace.\n")
+        self.review()
+        self.code("fixed", **{"78": "Rechecked"})
+        self.assertEqual(self.state["stage"], "review-4")
+        self.assertTrue(self.log.read_bytes().startswith(second))
+        self.assertEqual(len(self.log.read_bytes().splitlines()), 4)
+
+    def test_WMX_39_41_behavioral_evidence_through_handoff(self):
+        self.start("behavioral")
+        self.stage_file("AGENTS.md", "Check CSV headers.\n")
+        self.review()
+        self.stage_file(self.findings, "Empty CSV includes the header.\n")
+        with self.assertRaisesRegex(RuntimeError, "CSV-01: missing"):
+            self.code("header")
+        self.assertNotIn("pull", self.state)
+        self.acceptance()
+        self.code("verified header")
+        implementation = self.state["head"]
+        evidence = {file.name: file.read_bytes() for file in
+                    (self.findings, self.log, self.tasks.with_name("acceptance.jsonl"))}
+        self.checks = [dict(__typename="StatusContext", context="csv", state="SUCCESS",
+                            targetUrl=None, description=None)]
+        self.approve()
+        self.assertEqual(self.state["stage"], "archive-1")
+        loop.advance(self.folder, self.state, "archive-1", [])
+        self.assertTrue(self.draft)
+        self.assertEqual(self.state["stage"], "review-2")
+        archive = self.coder / self.state["archive"]
+        for name, data in evidence.items():
+            self.assertEqual((archive / name).read_bytes(), data)
+        for role in ("coder", *team.REVIEWERS):
+            self.assertIn("findings.md", self.brief(role))
+        self.checks[0]["state"] = "PENDING"
+        self.approve()
+        self.assertEqual(self.state["stage"], "checks-2")
+        self.assertTrue(self.draft)
+        self.checks[0]["state"] = "SUCCESS"
+        self.advance()
+        self.assertEqual(self.state["stage"], "ready")
+        self.assertFalse(self.draft)
+        for head in (implementation, self.state["head"]):
+            self.assertIn(head, self.checked_heads)
+            self.assertEqual(sum(post["commit_id"] == head for post in self.posts), 3)
+
+    def test_WMX_34_40_revise_maintenance_findings(self):
+        self.start()
+        baseline = self.log.read_bytes()
+        done = self.tasks.read_text()
+        self.stage_file(self.findings, "Measured startup.\n")
+        self.stage_file(self.tasks, done + ResearchLoop.outcome + ResearchLoop.reason)
+        with self.assertRaisesRegex(ValueError, "task definitions"):
+            self.code("sample")
+        self.stage_file(self.tasks, done)
+        self.code("sample")
+        first = self.state["head"]
+        self.request_fix()
+        self.stage_file(self.findings, "Measured startup with headers.\n")
+        self.code("header", **{"77": "Added header and updated findings"})
+        self.approve()
+        self.assertEqual(self.state["stage"], "archive-2")
+        self.assertEqual(self.log.read_bytes(), baseline)
+        self.assertEqual(self.tasks.read_text(), done)
+        self.assertEqual(self.checked_heads[-1], self.state["head"])
+        self.assertIn(first, self.checked_heads)
+        self.assertEqual(len(self.posts), 6)
+
+    def test_WMX_34_41_findings_do_not_authorize_plan_edits(self):
+        self.start("behavioral")
+        self.stage_file(self.findings, "Measurements.\n")
+        self.acceptance()
+        for path, extra, error in [
+                (self.tasks, "\n## Outcome\n\nNo durable finding: Small sample.\n", "task definitions"),
+                (self.tasks, "Changed definition.\n", "task definitions"),
+                (self.tasks.parent / "proposal.md", "Different proposal.", "plan changed"),
+                (self.tasks.parent / self.spec, "Different requirement.", "plan changed"),
+                (self.tasks.parent / "design.md", "Different design.", "plan changed"),
+                (self.tasks.parent / "nested/findings.md", "Nested", "plan changed"),
+                (self.tasks.parent.parent / "other/findings.md", "Other change", "plan changed")]:
+            with self.subTest(path=path):
+                original = path.read_text() if path.exists() else None
+                self.stage_file(path, (original or "") + extra)
+                with self.assertRaisesRegex(ValueError, error):
+                    self.code("header")
+                if original is None:
+                    self.git("rm", path, cwd=self.coder)
+                else:
+                    self.stage_file(path, original)
+        self.assertNotIn("pull", self.state)
+
+    def test_WMX_41_findings_file_modes(self):
+        self.start()
+        self.findings.symlink_to("tasks.md")
+        self.git("add", self.findings, cwd=self.coder)
+        with self.assertRaisesRegex(ValueError, "regular non-executable"):
+            self.code("header")
+        self.findings.unlink()
+        self.stage_file(self.findings, "Sample.\n")
+        self.findings.chmod(0o755)
+        self.git("add", "--chmod=+x", self.findings, cwd=self.coder)
+        with self.assertRaisesRegex(ValueError, "regular non-executable"):
+            self.code("header")
+        self.assertNotIn("pull", self.state)
+        self.findings.chmod(0o644)
+        self.git("add", "--chmod=-x", self.findings, cwd=self.coder)
+        self.code("verified")
+        self.approve()
+        os.link(self.findings, self.folder / "linked")
+        with self.assertRaisesRegex(ValueError, "regular non-executable"):
+            loop.advance(self.folder, self.state, "archive-1", [])
+        self.assertTrue(self.tasks.is_file())
+        self.assertTrue(self.draft)
+
+
 class OpenSpecLoop(PlanFixture):
     def setUp(self):
         super().setUp()
-        self.spec = Path("specs/csv-export/spec.md")
-        (self.source / self.spec).parent.mkdir(parents=True)
-        (self.source / self.spec).write_text("""# Spec Delta
-
-## Purpose
-
-Export data as comma-separated tables including headers for empty reports.
-
-## ADDED Requirements
-
-### Requirement: Header
-Export SHALL include the header.
-
-#### Scenario: CSV-01 Empty table
-- **WHEN** the table is empty
-- **THEN** the file includes the header
-""")
-        (self.source / "proposal.md").write_text(
-            "# CSV\n\n## Why\n\nShare reports.\n\n## What Changes\n\n- Add export.\n\n## Impact\n\nCSV.\n")
-        (self.source / "design.md").write_text("# CSV design")
-        (self.source / "tasks.md").write_text("- [ ] 1.1 Verify CSV-01\n")
+        self.csv_plan()
         self.git("add", str(self.path / "proposal.md"))
 
     def implement(self):
@@ -1071,7 +1401,7 @@ Export SHALL include the header.
             self.advance()
         self.assertNotIn("pull", self.state)
 
-    def test_WMX_34_behavioral_has_no_research_exception(self):
+    def test_WMX_34_42_nonstarter_behavioral_has_no_research_exception(self):
         self.transfer()
         done = "- [x] 1.1 Verify CSV-01\n"
         self.stage_file(self.tasks, done + "\n## Outcome\n\nNo durable finding: Inconclusive.\n")
@@ -1079,6 +1409,10 @@ Export SHALL include the header.
             self.code("header")
         self.stage_file(self.tasks, done)
         self.stage_file(self.path / "findings.md", "unexpected")
+        with self.assertRaisesRegex(ValueError, "plan changed"):
+            self.code("header")
+        self.git("rm", self.path / "findings.md", cwd=self.coder)
+        self.stage_file(self.path / "workflow.jsonl", "{}\n")
         with self.assertRaisesRegex(ValueError, "plan changed"):
             self.code("header")
         self.assertNotIn("pull", self.state)

@@ -1,5 +1,7 @@
 """Transfer a local OpenSpec proposal before opening the interactive coder."""
 
+from datetime import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -126,6 +128,10 @@ def transfer(directory, state):
             "Use a normal repository checkout without Git path overrides")
     original = snapshot(source, path, base)
     files, staged, new, index = original
+    starter = starter_project(source)
+    if starter:
+        workflow_script(source)
+        regular_file(source, path + "/workflow.jsonl")
     pending_reviews(state, instructions(source, name, "apply"))
     branch = "coder-" + directory.name
     receipt = json.loads(mux(state["team"], "add", branch, "--headless", "--json",
@@ -155,6 +161,10 @@ def transfer(directory, state):
     require(index_entries(root, staged) == index, "Staged content or file modes differ")
     require(names(root, "diff", "--cached", "--no-renames", "--name-only", "-z") == set(files),
             "Staged paths differ from the pending proposal")
+    require(starter_project(root) == starter, "Starter installation differs in the coder checkout")
+    if starter:
+        workflow_script(root)
+        regular_file(root, path + "/workflow.jsonl")
     info = instructions(root, name, "apply")
     require(info["state"] == "ready", "Expected open implementation tasks")
     pending_reviews(state, info)
@@ -162,6 +172,11 @@ def transfer(directory, state):
     if info["schemaName"] == "spec-driven" and (root / "openspec/acceptance.py").is_file():
         run(sys.executable, "openspec/acceptance.py", "scope", name, cwd=root)
     proposal = commit(root, f"Propose {name}", base)
+    if starter:
+        log = path + "/workflow.jsonl"
+        baseline = blob(root, proposal, log)
+        require(baseline.endswith(b"\n") and baseline == regular_file(root, log),
+                "Expected an intact workflow.jsonl baseline ending in a newline")
     note(directory, f"Proposal {proposal} on {branch}")
     # Verify the Git blobs too. A filter or hook must not silently discard the source bytes.
     for filename, value in files.items():
@@ -183,7 +198,88 @@ def transfer(directory, state):
     for parent in sorted(parents, key=lambda p: len(p.parts), reverse=True):
         if parent.is_dir() and not any(parent.iterdir()):
             parent.rmdir()
-    state.update(head=proposal, proposal=proposal, coder_path=str(root), schema=info["schemaName"])
+    state.update(head=proposal, proposal=proposal, coder_path=str(root), schema=info["schemaName"],
+                 starter=starter)
+
+
+def regular_file(root, path):
+    item = root / path
+    require(item.resolve() == item and item.is_file() and item.stat().st_nlink == 1
+            and not item.stat().st_mode & 0o111, f"Expected a regular non-executable file at {path}")
+    return item.read_bytes()
+
+
+def blob(root, ref, path):
+    require(git(root, "ls-tree", ref, "--", path).startswith("100644 blob "),
+            f"Expected a regular non-executable file at {ref}:{path}")
+    # team.run strips whitespace and normalizes newlines. History must match exactly.
+    return subprocess.check_output(["git", "cat-file", "blob", f"{ref}:{path}"], cwd=root)
+
+
+def workflow_script(root):
+    script = root / "openspec/workflow.py"
+    require(script.resolve() == script and script.is_file(), "Missing or linked openspec/workflow.py")
+    return script
+
+
+def review_entries(data):
+    error = "Expected complete Starter workflow.jsonl review records"
+    require(not data or data.endswith(b"\n"), error)
+    entries = []
+    for line in data.split(b"\n")[:-1]:
+        entry = json.loads(line.decode("utf-8"))
+        require(isinstance(entry, dict) and entry.keys() == {"at", "inputs", "by", "note"}
+                and all(isinstance(entry[k], str) and entry[k].strip() for k in ("at", "by", "note"))
+                and datetime.fromisoformat(entry["at"]).tzinfo is not None, error)
+        inputs = entry["inputs"]
+        require(isinstance(inputs, dict) and inputs and all(
+            path.strip() and isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value)
+            for path, value in inputs.items()), error)
+        entries.append(entry)
+    return entries
+
+
+def workflow_history(state, *, committed):
+    root = Path(state["coder_path"])
+    log = change_path(state["change"]) + "/workflow.jsonl"
+    # An archive reversal restores the active plan from the archive commit's parent.
+    published = state["head"] + ("^" if state.get("reopened") else "")
+    original = blob(root, state["proposal"], log)
+    prior = original if published == state["proposal"] else blob(root, published, log)
+    current = regular_file(root, log)
+    if committed:
+        require(current == blob(root, "HEAD", log), "Workflow log differs from committed bytes")
+    require(original.endswith(b"\n") and prior.startswith(original) and current.startswith(prior),
+            "Preserve the proposal and published workflow.jsonl history")
+    review_entries(current[len(original):])
+    confirmed = state.get("workflow_digest", hashlib.sha256(original).hexdigest())
+    require(hashlib.sha256(current).hexdigest() == confirmed,
+            "Unconfirmed workflow.jsonl. Inspect the log and review instruction changes with the developer")
+    script = workflow_script(root)
+    require(git(root, "hash-object", "--no-filters", "--", str(script)) ==
+            git(root, "rev-parse", state["proposal"] + ":openspec/workflow.py"),
+            "Restore the agreed Starter workflow.py before review")
+    return current
+
+
+def review_workflow(state, by, note):
+    """Explicit orchestrator action after the developer has reviewed the impact."""
+    require(state.get("starter") and state["stage"].startswith("code-"),
+            "Review workflow changes during a Starter code stage")
+    require(by.strip() and note.strip(), "Identify the developer and impact on completed and pending work")
+    root, name = Path(state["coder_path"]), state["change"]
+    coder = state["team"]["members"]["coder"]
+    require(root == Path(coder["path"]) and git(root, "branch", "--show-current") == coder["branch"],
+            "Inspect the coder checkout before recording a workflow review")
+    before = workflow_history(state, committed=False)
+    run(sys.executable, "openspec/workflow.py", "review", name, "--by", by, "--note", note, cwd=root)
+    current = regular_file(root, change_path(name) + "/workflow.jsonl")
+    require(current.startswith(before), "Starter rewrote workflow history")
+    entries = review_entries(current[len(before):])
+    require(len(entries) == 1 and entries[0]["by"] == by and entries[0]["note"] == note,
+            "Expected exactly the requested developer review")
+    run(sys.executable, "openspec/workflow.py", "check", name, cwd=root)
+    state["workflow_digest"] = hashlib.sha256(current).hexdigest()
 
 
 def research_plan(root, text, *, proposal):
@@ -223,11 +319,19 @@ def verify(state, archive=False):
                     "openspec/changes", "openspec/specs", "openspec/workflow.py", "openspec/acceptance.py")
     tasks = f"{path}/tasks.md"
     research = state["schema"] == "research"
-    evidence = f"{path}/findings.md" if research else f"{path}/acceptance.jsonl"
-    require(changed <= {tasks, evidence}, "Agreed OpenSpec plan changed")
-    if research and evidence in changed:
-        require(git(root, "ls-tree", "HEAD", "--", evidence).startswith("100644 blob "),
-                "Expected a regular research findings.md")
+    findings = f"{path}/findings.md"
+    allowed = {tasks}
+    if not research:
+        allowed.add(f"{path}/acceptance.jsonl")
+    if research or state.get("starter"):
+        allowed.add(findings)
+        if findings in changed or os.path.lexists(root / findings):
+            require(regular_file(root, findings) == blob(root, "HEAD", findings),
+                    "findings.md differs from committed bytes")
+    if state.get("starter"):
+        workflow_history(state, committed=True)
+        allowed.add(f"{path}/workflow.jsonl")
+    require(changed <= allowed, "Agreed OpenSpec plan changed")
     info = instructions(root, name, "apply")
     expected = {} if archive else state.get("review_tasks", {})
     remaining = pending_reviews(state, info) if expected else {}
@@ -243,7 +347,8 @@ def verify(state, archive=False):
 
     require(checklist(initial) == checklist("HEAD"), "OpenSpec task definitions changed")
     run("openspec", "validate", name, "--type", "change", "--strict", cwd=root)
-    if state["schema"] == "spec-driven" and (root / "openspec/acceptance.py").is_file():
+    if state["schema"] == "spec-driven" and (
+            state.get("starter") or (root / "openspec/acceptance.py").is_file()):
         run(sys.executable, "openspec/acceptance.py", "check", name,
             *(["--archive"] if archive else []), cwd=root)
 
@@ -251,11 +356,23 @@ def verify(state, archive=False):
 def assignment(state, role):
     name = state["change"]
     reference = f"Compare against the agreed plan in {state['proposal']}:{change_path(name)}."
+    if state.get("starter"):
+        reference += f"""
+Never edit workflow.jsonl or run workflow.py review or review-workflow. Only the
+orchestrator may record an explicit developer review. For the active change run
+python3 openspec/workflow.py check {name}. On drift, pause and report blocked with changed
+instructions and their impact on completed and pending work. Resume the same turn
+only after the orchestrator confirms validation. For an archive inspect the reviewed log."""
+    if state.get("starter") or state["schema"] == "research":
+        reference += """
+Optional supporting findings.md belongs directly beside tasks.md as a regular,
+non-executable file. Check it against the plan and all required evidence.
+Only research may edit the final ## Outcome. Keep all acceptance and review gates."""
     if state["schema"] == "research":
         reference += """
 Preserve the research question, purpose and task definitions. The final ## Outcome
 in tasks.md must list verified OKF IDs, one per line, or 'No durable finding: <reason>'.
-Supporting findings.md beside tasks.md is optional. Check the evidence and references.
+Check the evidence and references.
 Research does not authorize implementation or contract changes."""
     routing = ""
     if state.get("review_tasks"):
@@ -296,6 +413,8 @@ requirements. Report scope conflicts to the caller instead of changing the agree
 
 
 def archive_instructions(state):
+    if state.get("starter"):
+        workflow_script(Path(state["coder_path"]))
     return instructions(Path(state["coder_path"]), state["change"], "archive")
 
 

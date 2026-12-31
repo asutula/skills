@@ -56,10 +56,19 @@ runner completes the assigned checkboxes, archives the change and syncs the
 specs in a separate commit on the same PR. All three reviewers and CI check
 the final revision before handoff.
 
-For Starter research, the coder records OKF references or a reason for
-retaining nothing in the final `## Outcome` of `tasks.md`. Supporting
-`findings.md` is optional. The runner still checks the original question,
-stopping criterion and task definitions before publication.
+If an agreed edit such as an `AGENTS.md` update changes Starter instructions,
+the coder pauses. Review the impact on completed and pending tasks with
+the orchestrator. It records your review and impact note with
+[`review-workflow`](skills/workmux-pr-loop/SKILL.md#openspec-mode) in the
+same run. Publication and archive require the confirmed append, intact
+history and a passing Starter workflow check.
+
+All three Starter presets allow optional supporting evidence in a regular,
+non-executable `findings.md` beside `tasks.md`. Behavioral changes still
+require acceptance evidence. Only research can update the final `## Outcome`
+of `tasks.md` with OKF references or a reason for retaining nothing. The
+runner still checks the original question, stopping criterion and task
+definitions before publication.
 
 Plain prompt runs work without OpenSpec.
 

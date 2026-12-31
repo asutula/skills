@@ -411,6 +411,10 @@ def main():
     status = commands.add_parser("status", help="inspect progress and proposed public text")
     status.add_argument("directory", type=Path)
     status.add_argument("--wait", action="store_true")
+    review = commands.add_parser("review-workflow", help="record a completed developer review in the coder checkout")
+    review.add_argument("directory", type=Path)
+    review.add_argument("--by", required=True, help="developer who reviewed the instruction changes")
+    review.add_argument("--note", required=True, help="impact on completed and pending work")
     step = commands.add_parser("advance", help="publish the specified stage and start the next")
     step.add_argument("directory", type=Path)
     step.add_argument("stage")
@@ -430,6 +434,12 @@ def main():
     require(Path.cwd() == Path(state["root"]), f"Run from {state['root']}")
     if args.action == "status":
         inspect(state, args.wait)
+    elif args.action == "review-workflow":
+        require(not (args.directory / (state["stage"] + ".started")).exists(),
+                "Inspect the attempted advance before recording a review")
+        plan.review_workflow(state, args.by, args.note)
+        save(args.directory, state)
+        print(f"Workflow review verified. Resume the coder at {state['stage']}.")
     else:
         advance(args.directory, state, args.stage, args.project_checks)
 
